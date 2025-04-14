@@ -13,7 +13,7 @@
 
 
 uint32_t last_rand;
-uint32_t rand_a;
+uint32_t rand_a; // Do call u32_srand() first
 uint32_t rand_c;
 void u32_srand(uint64_t seed)
 {
@@ -26,12 +26,12 @@ uint32_t u32_rand()
 	last_rand = last_rand * rand_a + rand_c;
 	return last_rand;
 }
-uint32_t roughly_gauss_c() // Peak of the distribution at 2^31. Standard deviation: ~2.8 * 2^29
+uint32_t roughly_gauss_c() // Peak of the distribution at 2^31. Standard deviation: ~2.8 * 2^28
 {
 	uint32_t rand = u32_rand();
 	return (__builtin_popcount(rand) << 27) + (rand >> 5);
 }
-uint32_t roughly_gauss_0() // Peak of the distribution at 0. Standard deviation: ~2.8 * 2^28
+uint32_t roughly_gauss_0() // Peak of the distribution at 0. Standard deviation: ~2.8 * 2^29
 {
 	uint32_t rand = u32_rand();
 	uint32_t popcount = __builtin_popcount(rand);
@@ -42,7 +42,19 @@ uint32_t roughly_gauss_0() // Peak of the distribution at 0. Standard deviation:
 }
 
 
-//struct 
+struct StructureGroup // Meant to have a bunch of these in an array; that's why it has a fixed length, no pointers
+{
+	uint16_t parent;
+	uint16_t end;
+	uint16_t length; // in TIME_UNITs
+};
+
+struct StructureLevel
+{
+	uint16_t group;
+	uint16_t reference; // UINT_MAX for none
+	uint32_t similarness;
+};
 
 
 struct WavHeader
@@ -63,7 +75,7 @@ struct WavHeader
 
 	WavHeader(uint16_t time_units, uint16_t sample_size = 2)
 	{
-		memcpy(this->RIFF, "RIFF", 4); // To avoid the zero oa the end of cstring
+		memcpy(this->RIFF, "RIFF", 4); // To avoid the zero at the end of cstring
 		this->file_size = time_units * TIME_UNIT * sample_size + 36;
 		memcpy(this->WAVE, "WAVE", 4);
 		memcpy(this->FMT, "fmt ", 4);
@@ -83,7 +95,7 @@ void add_tone(int16_t pitch, uint32_t start, uint32_t end, uint16_t volume, uint
 {
 	const uint16_t SAMPLES_PER_PERIOD = (uint16_t) (SAMPLERATE / BASE_TONE / pow(2, pitch / 12.));
 	uint32_t i = start;
-	for(; i < start + (volume >> 8); i++)
+	for(; i < start + (volume >> 8); i++) // Yes, these *do* break when (volume / 128) > (end - start), but it isn't *that* fatal
 		target[i] += (((int32_t) instruments[instrument * 1024 + ((i % SAMPLES_PER_PERIOD) * 1024 / SAMPLES_PER_PERIOD)]) * (i - start)) >> 8;
 	for(; i < end - (volume >> 8); i++)
 		target[i] += (((int32_t) instruments[instrument * 1024 + ((i % SAMPLES_PER_PERIOD) * 1024 / SAMPLES_PER_PERIOD)]) * volume) >> 16;
@@ -93,18 +105,37 @@ void add_tone(int16_t pitch, uint32_t start, uint32_t end, uint16_t volume, uint
 
 int main(int argc, char **argv)
 {
-	std::cout << "Enter seed (uint64); 0 for auto: " << std::flush;
-	uint64_t seed = 0;
-	std::cin >> seed;
-	if(seed)
-		u32_srand(seed);
-	else {
-		seed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-		std::cout << "Seed: " << seed << std::endl;
-		u32_srand(seed);
+	// Seed
+	uint64_t seed;
+	{
+		seed = 0;
+		std::cout << "Enter seed (uint64); 0 for auto: " << std::flush;
+		std::cin >> seed;
+		if(seed)
+			u32_srand(seed);
+		else {
+			seed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+			std::cout << "Seed: " << seed << std::endl;
+			u32_srand(seed);
+		}
 	}
 
-	uint16_t instrument_count;
+	// Load the primes
+	uint32_t *primes;
+	{
+		std::ifstream primes_file("primes16777216_uint32.bin", std::ios::binary | std::ios::ate);
+		size_t file_size = primes_file.tellg();
+		primes = (uint32_t*) malloc(file_size);
+		primes_file.seekg(0, std::ios::beg);
+		primes_file.read((char*) primes, file_size);
+		primes_file.close();
+	}
+
+	// Generator setup
+	uint32_t structure_complexness = 0x2'00'00;
+	uint16_t min_length = 256; // In TIME_UNITs
+
+	/*uint16_t instrument_count;
 	std::cout << "Enter instrument count: " << std::flush;
 	std::cin >> instrument_count;
 	int16_t *instruments = (int16_t*) malloc(instrument_count * 1024 * sizeof(int16_t)); // 1024 samples per instrument
@@ -118,23 +149,28 @@ int main(int argc, char **argv)
 			for(uint16_t i = 0; i < 1024; i++)
 				instruments[instrument_i * 1024 + i] += (int16_t) (sin((i + shift) * freq_i * 2 * M_PI / 1024) * volume);
 		}
+	}*/
+
+	// Generating the structure
+	{
+		sdf
+		StructureLevel *structure_stack = (StructureLevel*) malloc((64 - __builtin_clz((StructureLevel) min_length)) * sizeof(StructureLevel));
+		structure_stack[0] = {0, UINT16_MAX};
+		uint8_t structure_stack_pos = 0;
+		while(true) { // RELPACE THIS WITH A PROPER STOP CONDITION
+		}
 	}
 
-	//fth
-
-	int16_t *samples = (int16_t*) malloc(TIME_UNIT * instrument_count * sizeof(int16_t));
+	/*int16_t *samples = (int16_t*) malloc(TIME_UNIT * instrument_count * sizeof(int16_t));
 	for(uint32_t i = 0; i < TIME_UNIT * instrument_count; i++)
 		samples[i] = 0;
-
-	for(int instrument_i = 0; instrument_i < instrument_count; instrument_i++)
-		add_tone(32 - instrument_i, instrument_i * TIME_UNIT, (instrument_i+1) * TIME_UNIT, 0x10'00, instrument_i, instruments, samples);
 
 	WavHeader file_header(instrument_count);
 	std::ofstream sound_file("sample.wav", std::ios::binary);
 	sound_file.write((char*) &file_header, sizeof(WavHeader));
 	sound_file.write((char*) samples, file_header.data_size);
 	sound_file << std::flush;
-	sound_file.close();
+	sound_file.close();*/
 
 	return 0;
 }

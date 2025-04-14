@@ -1,0 +1,8 @@
+<assignment>
+	<structure generator="basic">
+		complexness 0x20000
+	</structure>
+	<melody generator="image">
+		source ./smiley_face.png
+	</melody>
+</assignment>
