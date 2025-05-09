@@ -1,10 +1,11 @@
 #include <iostream>
+#include <fstream>
+#include <vector>
 #include <cstring>
 #include <cstdint>
 #define _USE_MATH_DEFINES
 #include <cmath>
 #include <chrono>
-#include <fstream>
 
 #define SAMPLERATE 0x1'00'00
 #define BASE_TONE 440.0
@@ -15,7 +16,7 @@
 uint32_t last_rand;
 uint32_t rand_a; // Do call u32_srand() first
 uint32_t rand_c;
-void u32_srand(uint64_t seed)
+inline void u32_srand(uint64_t seed)
 {
 	rand_a = (seed & 0xff'ff'ff'fc) + 1; // Ensure a = 1 mod 4
 	rand_c = (seed >> 32) | 1; // Ensure odd
@@ -42,7 +43,7 @@ uint32_t roughly_gauss_0() // Peak of the distribution at 0. Standard deviation:
 }
 
 
-struct StructureGroup // Meant to have a bunch of these in an array; that's why it has a fixed length, no pointers
+struct StructureGroup // Meant to have a bunch of these in an array; that's why it has a fixed length, and indices instead of pointers
 {
 	uint16_t parent;
 	uint16_t end;
@@ -52,8 +53,10 @@ struct StructureGroup // Meant to have a bunch of these in an array; that's why 
 struct StructureLevel
 {
 	uint16_t group;
+	uint8_t prime_factor;
+	uint16_t expected_length;
 	uint16_t reference; // UINT_MAX for none
-	uint32_t similarness;
+	uint32_t ref_weight; // Stands for reference weight
 };
 
 
@@ -132,8 +135,8 @@ int main(int argc, char **argv)
 	}
 
 	// Generator setup
-	uint32_t structure_complexness = 0x2'00'00;
-	uint16_t min_length = 256; // In TIME_UNITs
+	uint32_t structure_complexity = 0x2'00'00;
+	uint8_t structure_stack_height = 256; // In TIME_UNITs
 
 	/*uint16_t instrument_count;
 	std::cout << "Enter instrument count: " << std::flush;
@@ -151,13 +154,21 @@ int main(int argc, char **argv)
 		}
 	}*/
 
-	// Generating the structure
+	// Generating the structure using prime stack forward (O(n log n))
+	StructureGroup *structure;
 	{
-		sdf
-		StructureLevel *structure_stack = (StructureLevel*) malloc((64 - __builtin_clz((StructureLevel) min_length)) * sizeof(StructureLevel));
-		structure_stack[0] = {0, UINT16_MAX};
+		std::vector<StructureGroup> structure_org;
+		structure_org.resize(structure_stack_height);
+		StructureLevel *structure_stack = (StructureLevel*) malloc(structure_stack_height * sizeof(StructureLevel));
+		uint16_t stack_expected_length = 1;
+		for(uint8_t i = 0; i < structure_stack_height; i++) {
+			uint8_t factor = primes[((uint64_t) roughly_gauss_0() * i) >> 31];
+			stack_expected_length *= factor;
+			//                    group,                          prime_factor, expected_length,       reference, ref_weight is irrelevant
+			structure_stack[i] = {structure_stack_height - i - 1, factor,       stack_expected_length, UINT16_MAX};
+		}
 		uint8_t structure_stack_pos = 0;
-		while(true) { // RELPACE THIS WITH A PROPER STOP CONDITION
+		while(true) { // TODO RELPACE THIS WITH A PROPER STOP CONDITION
 		}
 	}
 
