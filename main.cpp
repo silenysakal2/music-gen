@@ -1,3 +1,5 @@
+// This code should be split into multiple files in the future.
+
 #include <iostream>
 #include <fstream>
 #include <vector>
@@ -7,12 +9,14 @@
 #include <cmath>
 #include <chrono>
 
-#define SAMPLERATE 0x1'00'00
-#define BASE_TONE 440.0
-#define TIME_UNIT 20160 // Should be well divisible
+#define SAMPLERATE 0x1'00'00 // Sample rate of the output WAV file
+#define BASE_TONE 440.0 // Tuning
+#define TIME_UNIT 20160 // Number of samples per beat; should be well divisible
 // 20160 = 2^6 * 3^2 * 5 * 7
 
 
+
+// I wrote my own random generator, because I want full 32 bits of random numbers
 uint32_t last_rand;
 uint32_t rand_a; // Do call u32_srand() first
 uint32_t rand_c;
@@ -43,6 +47,8 @@ uint32_t roughly_gauss_0() // Peak of the distribution at 0. Standard deviation:
 }
 
 
+
+// Rhythmic structure generation
 struct StructureGroup // Meant to have a bunch of these in an array; that's why it has a fixed length, and indices instead of pointers
 {
 	uint16_t parent;
@@ -52,14 +58,36 @@ struct StructureGroup // Meant to have a bunch of these in an array; that's why 
 
 struct StructureLevel
 {
-	uint16_t group;
-	uint8_t prime_factor;
+	uint16_t group; // An index of a StructureGroup
+	uint16_t current_length;
 	uint16_t expected_length;
-	uint16_t reference; // UINT_MAX for none
+	uint16_t reference; // UINT16_MAX for none
 	uint32_t ref_weight; // Stands for reference weight
 };
 
+// THIS IS NOT A FINISHED FUNCTION -- IT BARELY EVEN COMPILES
+StructureGroup *structure_forwardTree(uint32_t structure_complexity, uint8_t tree_height)
+{
+	std::vector<StructureGroup> structure;
+	structure.resize(tree_height);
+	StructureLevel *structure_stack = (StructureLevel*) malloc(tree_height * sizeof(StructureLevel));
+	uint16_t substructure_expected_length = 1;
+	for(uint8_t i = 0; i < tree_height; i++) {
+		uint8_t factor = ((uint64_t) roughly_gauss_0() * i) >> 30;
+		substructure_expected_length *= factor;
+		//                    group,               current_length, expected_length,              reference,  ref_weight
+		structure_stack[i] = {tree_height - i - 1, factor,         substructure_expected_length, UINT16_MAX, roughly_gauss_0()};
+	}
+	uint8_t structure_stack_pos = 0;
+	while(true) { // TODO RELPACE THIS WITH A PROPER STOP CONDITION
+	}
 
+	return NULL;
+}
+
+
+
+// Sound file stuff
 struct WavHeader
 {
 	char RIFF[4];
@@ -78,7 +106,7 @@ struct WavHeader
 
 	WavHeader(uint16_t time_units, uint16_t sample_size = 2)
 	{
-		memcpy(this->RIFF, "RIFF", 4); // To avoid the zero at the end of cstring
+		memcpy(this->RIFF, "RIFF", 4); // Memcpy a string literal to avoid the 0 at the end of cstring
 		this->file_size = time_units * TIME_UNIT * sample_size + 36;
 		memcpy(this->WAVE, "WAVE", 4);
 		memcpy(this->FMT, "fmt ", 4);
@@ -106,9 +134,16 @@ void add_tone(int16_t pitch, uint32_t start, uint32_t end, uint16_t volume, uint
 		target[i] += (((int32_t) instruments[instrument * 1024 + ((i % SAMPLES_PER_PERIOD) * 1024 / SAMPLES_PER_PERIOD)]) * (end - i)) >> 8;
 }
 
+
+
+// Harmonic relation models
+uint32_t *primes;
+
+
+
 int main(int argc, char **argv)
 {
-	// Seed
+	// Seeding
 	uint64_t seed;
 	{
 		seed = 0;
@@ -117,14 +152,14 @@ int main(int argc, char **argv)
 		if(seed)
 			u32_srand(seed);
 		else {
-			seed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+			seed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 			std::cout << "Seed: " << seed << std::endl;
 			u32_srand(seed);
 		}
 	}
 
+
 	// Load the primes
-	uint32_t *primes;
 	{
 		std::ifstream primes_file("primes16777216_uint32.bin", std::ios::binary | std::ios::ate);
 		size_t file_size = primes_file.tellg();
@@ -136,8 +171,9 @@ int main(int argc, char **argv)
 
 	// Generator setup
 	uint32_t structure_complexity = 0x2'00'00;
-	uint8_t structure_stack_height = 256; // In TIME_UNITs
+	uint8_t structure_stack_height = 4;
 
+	// Old instrument generator; generates a sampled version of an instrument, that is then pitch-shifted when add_tone is called.
 	/*uint16_t instrument_count;
 	std::cout << "Enter instrument count: " << std::flush;
 	std::cin >> instrument_count;
@@ -153,35 +189,6 @@ int main(int argc, char **argv)
 				instruments[instrument_i * 1024 + i] += (int16_t) (sin((i + shift) * freq_i * 2 * M_PI / 1024) * volume);
 		}
 	}*/
-
-	// Generating the structure using prime stack forward (O(n log n))
-	StructureGroup *structure;
-	{
-		std::vector<StructureGroup> structure_org;
-		structure_org.resize(structure_stack_height);
-		StructureLevel *structure_stack = (StructureLevel*) malloc(structure_stack_height * sizeof(StructureLevel));
-		uint16_t stack_expected_length = 1;
-		for(uint8_t i = 0; i < structure_stack_height; i++) {
-			uint8_t factor = primes[((uint64_t) roughly_gauss_0() * i) >> 31];
-			stack_expected_length *= factor;
-			//                    group,                          prime_factor, expected_length,       reference, ref_weight is irrelevant
-			structure_stack[i] = {structure_stack_height - i - 1, factor,       stack_expected_length, UINT16_MAX};
-		}
-		uint8_t structure_stack_pos = 0;
-		while(true) { // TODO RELPACE THIS WITH A PROPER STOP CONDITION
-		}
-	}
-
-	/*int16_t *samples = (int16_t*) malloc(TIME_UNIT * instrument_count * sizeof(int16_t));
-	for(uint32_t i = 0; i < TIME_UNIT * instrument_count; i++)
-		samples[i] = 0;
-
-	WavHeader file_header(instrument_count);
-	std::ofstream sound_file("sample.wav", std::ios::binary);
-	sound_file.write((char*) &file_header, sizeof(WavHeader));
-	sound_file.write((char*) samples, file_header.data_size);
-	sound_file << std::flush;
-	sound_file.close();*/
 
 	return 0;
 }
