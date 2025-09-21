@@ -1,4 +1,4 @@
-A music generator, mostly for experimenting with number theory in music.
+A music generator, mostly for experimenting with number theory in music. The basic idea is to have a function that gives you the amount two tones are harmonically unrelated to each other, and then generate melodies with just the right amount of unrelation.
 
 
 
@@ -23,16 +23,6 @@ The way green will (probably) generate: The more variety (that being the absolut
 The way blue will (probably) generate: The more variety in red, the more complex should the music be. Also, with red in higher values, it could allow the tones to be more scattered apart, as I associate such colours with joy.
 
 
+## Harmony diffuse
 
-# Credits & license
-
-
-#### `g++`, GNU/Linux, Vim
-Huge thanks to the creators of `g++`, GNU/Linux and Vi Improved, you made developement just so much more convinient.
-
-#### RapidXML
-Future thanks to the creators of RapidXML I'm planning to use for assignment XML parsing.
-
----
-
-Oh, and the license? It's GNU GPLv3.
+It would be fun if you could give weights to tones at random, and then slowly alter them by lowering weights of tones that aren't very related to the others. You could then take a weight treshold, and play every weighted-enough tones. If everything goes to plan, this will give you a chord.
