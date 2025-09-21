@@ -5,3 +5,6 @@ Session.vim
 
 # Binaries
 main
+
+# Output files
+*.wav
