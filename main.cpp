@@ -136,8 +136,64 @@ void add_tone(int16_t pitch, uint32_t start, uint32_t end, uint16_t volume, uint
 
 
 
-// Harmonic relation models
+// Prime numbers if anybody cares
 uint32_t *primes;
+void load_primes()
+{
+	std::ifstream primes_file("primes16777216_uint32.bin", std::ios::binary | std::ios::ate);
+	size_t file_size = primes_file.tellg();
+	primes = (uint32_t*) malloc(file_size);
+	primes_file.seekg(0, std::ios::beg);
+	primes_file.read((char*) primes, file_size);
+	primes_file.close();
+}
+void unload_primes()
+{
+	free(primes);
+}
+
+
+
+
+// Harmonic relation models
+/*
+   Returns the sum of prime factors in between the two tones. The greater the number, the less related the tones are.
+*/
+uint32_t relation_ptolemaic(int16_t pitch_d)
+{
+	const uint8_t OCTAVE_LOCAL_NONTWO[12] = {
+		0, // Unison
+		8, // Minor second (16:15)
+		6, // Major second (9:8)
+		8, // Minor third (6:5)
+		5, // Major third (5:4)
+		3, // Perfect fourth (4:3)
+		11, // The one in between (45:32 or 64:45; I'm picking the first)
+		3, // Perfect fifth (3:2)
+		5, // Minor sixth (8:5)
+		8, // Major sixth (5:3)
+		6, // Minor seventh (16:9)
+		8, // Major seventh (15:8)
+	};
+	const int8_t OCTAVE_LOCAL_TWOES[12] = {
+		0, // Unison
+		4, // Minor second (16:15)
+		-3, // Major second (9:8)
+		1, // Minor third (6:5)
+		-2, // Major third (5:4)
+		2, // Perfect fourth (4:3)
+		-5, // The one in between (45:32 or 64:45; I'm picking the first)
+		-1, // Perfect fifth (3:2)
+		3, // Minor sixth (8:5)
+		0, // Major sixth (5:3)
+		4, // Minor seventh (16:9)
+		-3, // Major seventh (15:8)
+	};
+
+	uint8_t octave_relative = (pitch_d >= 0) ? (pitch_d % 12) : (pitch_d % 12 + 12);
+	int16_t octaves = (pitch_d - octave_relative) / 12;
+	return OCTAVE_LOCAL_NONTWO[octave_relative] + (2 * abs(octaves + OCTAVE_LOCAL_TWOES[octave_relative]));
+}
 
 
 
@@ -158,25 +214,10 @@ int main(int argc, char **argv)
 		}
 	}
 
+	//load_primes();
 
-	// Load the primes
-	{
-		std::ifstream primes_file("primes16777216_uint32.bin", std::ios::binary | std::ios::ate);
-		size_t file_size = primes_file.tellg();
-		primes = (uint32_t*) malloc(file_size);
-		primes_file.seekg(0, std::ios::beg);
-		primes_file.read((char*) primes, file_size);
-		primes_file.close();
-	}
-
-	// Generator setup
-	uint32_t structure_complexity = 0x2'00'00;
-	uint8_t structure_stack_height = 4;
-
-	// Old instrument generator; generates a sampled version of an instrument, that is then pitch-shifted when add_tone is called.
-	/*uint16_t instrument_count;
-	std::cout << "Enter instrument count: " << std::flush;
-	std::cin >> instrument_count;
+	// Old instrument generator, MIDI is the way to go; generates a sampled version of an instrument, that is then pitch-shifted when add_tone is called.
+	uint16_t instrument_count = 1;
 	int16_t *instruments = (int16_t*) malloc(instrument_count * 1024 * sizeof(int16_t)); // 1024 samples per instrument
 	for(uint16_t instrument_i = 0; instrument_i < instrument_count; instrument_i++) {
 		for(uint16_t i = 0; i < 1024; i++)
@@ -188,7 +229,85 @@ int main(int argc, char **argv)
 			for(uint16_t i = 0; i < 1024; i++)
 				instruments[instrument_i * 1024 + i] += (int16_t) (sin((i + shift) * freq_i * 2 * M_PI / 1024) * volume);
 		}
-	}*/
+	}
+
+	// Harmonic diffuse test
+	uint32_t *weights = (uint32_t*) malloc(48 * sizeof(uint32_t));
+	for(int i = 0; i < 48; i++) {
+		weights[i] = (1 << 29) + (roughly_gauss_0() >> 1);
+	}
+	uint32_t *weights2 = (uint32_t*) malloc(48 * sizeof(uint32_t));
+	for(int i = 0; i < 48; i++) {
+		std::cout << i << '\t';
+		for(int index = 0; index < (weights[i] >> 24); index++) {
+			if(!(index & 0xf))
+				std::cout << ' ';
+			else if(!(index & 3))
+				std::cout << '-';
+			std::cout << '#';
+		}
+		std::cout << '\n';
+	}
+	while(true) {
+		int count;
+		std::cin >> count;
+		if(count == 0)
+			break;
+		for(int it_i = 0; it_i < count; it_i++) {
+			for(int i = 0; i < 48; i++)
+				weights2[i] = weights[i];
+			for(int a = 0; a < 48; a++)
+				for(int b = 0; b < 48; b++)
+					weights2[a] -= ((uint64_t) weights[a] * weights[b] * relation_ptolemaic(a - b)) >> 40;
+			int64_t sum = 0;
+			for(int i = 0; i < 48; i++)
+				sum += weights[i];
+			int64_t inc = ((((int64_t) 48 << 29) - sum) << 32) / sum; // = ((1 << 29) - sum) / 48;
+			for(int i = 0; i < 48; i++)
+				weights2[i] += (weights2[i] * inc) >> 32;
+			uint32_t *tmp = weights;
+			weights = weights2;
+			weights2 = tmp;
+		}
+		for(int i = 0; i < 48; i++) {
+			std::cout << i << '\t';
+			for(int index = 0; index < (weights[i] >> 24); index++) {
+				if(!(index & 0xf))
+					std::cout << ' ';
+				else if(!(index & 3))
+					std::cout << '-';
+				std::cout << '#';
+			}
+			std::cout << '\n';
+		}
+	}
+
+	uint32_t treshold = 3 << 27;
+
+	int tone_count = 0;
+	for(int i = 0; i < 64; i++)
+		if(weights[i] > treshold)
+			tone_count++;
+	int16_t *samples = (int16_t*) malloc((tone_count+1) * TIME_UNIT * sizeof(int16_t));
+	for(int i = 0; i < (TIME_UNIT * tone_count); i++)
+		samples[i] = 0;
+	int tone_i = 0;
+	for(int i = 0; i < 48; i++)
+		if(weights[i] > treshold) {
+			add_tone(i - 24, tone_i * TIME_UNIT, (tone_i+1) * TIME_UNIT, 0x80'00, 0, instruments, samples);
+			tone_i++;
+		}
+	for(int i = 0; i < 48; i++)
+		if(weights[i] > treshold)
+			add_tone(i - 24, tone_count * TIME_UNIT, (tone_count+1) * TIME_UNIT, 0x20'00, 0, instruments, samples);
+
+	std::ofstream wav_file("sample.wav");
+	WavHeader header(tone_count+1);
+	wav_file.write((char*) &header, sizeof(WavHeader));
+	wav_file.write((char*) samples, (tone_count+1) * TIME_UNIT * sizeof(int16_t));
+	wav_file.close();
+
+	//unload_primes();
 
 	return 0;
 }
