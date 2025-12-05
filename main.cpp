@@ -52,34 +52,61 @@ uint32_t roughly_gauss_0() // Peak of the distribution at 0. Standard deviation:
 struct StructureGroup // Meant to have a bunch of these in an array; that's why it has a fixed length, and indices instead of pointers
 {
 	uint16_t parent;
+	uint8_t subgroup_count;
 	uint16_t end;
-	uint16_t length; // in TIME_UNITs
 };
 
 struct StructureLevel
 {
 	uint16_t group; // An index of a StructureGroup
-	uint16_t current_length;
-	uint16_t expected_length;
 	uint16_t reference; // UINT16_MAX for none
-	uint32_t ref_weight; // Stands for reference weight
+	uint8_t subgroup_count;
+	uint8_t subgroup_i;
+	uint32_t ref_weight;
+	uint32_t changiness; // How much it changes the values of the less-significant levels
+	//uint16_t current_length;
+	//uint16_t expected_length;
 };
 
 // THIS IS NOT A FINISHED FUNCTION -- IT BARELY EVEN COMPILES
-StructureGroup *structure_forwardTree(uint32_t structure_complexity, uint8_t tree_height)
+StructureGroup *structure_forwardTree(uint32_t structure_complexity, uint8_t tree_depth)
 {
 	std::vector<StructureGroup> structure;
-	structure.resize(tree_height);
-	StructureLevel *structure_stack = (StructureLevel*) malloc(tree_height * sizeof(StructureLevel));
-	uint16_t substructure_expected_length = 1;
-	for(uint8_t i = 0; i < tree_height; i++) {
-		uint8_t factor = ((uint64_t) roughly_gauss_0() * i) >> 30;
-		substructure_expected_length *= factor;
-		//                    group,               current_length, expected_length,              reference,  ref_weight
-		structure_stack[i] = {tree_height - i - 1, factor,         substructure_expected_length, UINT16_MAX, roughly_gauss_0()};
+	structure.resize(tree_depth);
+	StructureLevel *structure_stack = (StructureLevel*) malloc((tree_depth + 1) * sizeof(StructureLevel)); // Fortran-ordered; eg. the first element is of the least significant level; the one that changes the most often. Also, it's one deeper for an easier stop condition.
+	for(uint8_t i = 0; i < tree_depth; i++) {
+		uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
+		std::cout << "Subgroup count: " << ((int) subgroup_count) << '\n';
+		structure[tree_depth - i - 1].parent = tree_depth - i - 2; // Will be UINT16_MAX for root
+		structure[tree_depth - i - 1].subgroup_count = subgroup_count;
+		//                    group               reference   subgroup_count  subgroup_i ref_weight       changiness
+		structure_stack[i] = {tree_depth - i - 1, UINT16_MAX, subgroup_count, 0,         u32_rand() >> i, u32_rand() >> (32 - i)};
 	}
-	uint8_t structure_stack_pos = 0;
-	while(true) { // TODO RELPACE THIS WITH A PROPER STOP CONDITION
+	structure_stack[tree_depth] = {UINT16_MAX,        UINT16_MAX, 2,              0,         0,               0};
+	uint16_t structure_total_i = tree_depth;
+
+	while(!structure_stack[tree_depth].subgroup_i) {
+		int increment_i;
+		for(increment_i = 0; structure_stack[increment_i].subgroup_i == structure_stack[increment_i].subgroup_count-1, increment_i++) {
+			structure_stack[increment_i].subgroup_i = 0;
+		}
+		//uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
+		uint8_t subgroup_count = structure_stack[increment_i].subgroup_count;
+		//for(int i = tree_depth-1; i >= increment_i; i--)
+		//if(u32_rand() >= structure_stack[increment_i].ref_weight) {
+		//	subgroup_count = structure[structure_stack[increment_i].reference]; // TODO: to be changed to a proper, full-depth referencing
+		//}
+		structure.push_back((StructureGroup) {structure_stack[increment_i+1].group, subgroup_count});
+		StructureLevel& elem = structure_stack[increment_i];
+		//      group                reference   subgroup_count  subgroup_i           ref_weight       changiness
+		elem = {structure_total_i++, elem.group, subgroup_count, elem.subgroup_i + 1, elem.ref_weight, elem.changiness};
+		for(increment_i--; increment_i >= 0; increment_i--) {
+			uint8_t subgroup_count = structure_stack[increment_i].subgroup_count;
+			structure.push_back((StructureGroup) {structure_stack[increment_i+1].group, subgroup_count});
+			StructureLevel& elem = structure_stack[increment_i];
+			//      group                reference   subgroup_count  subgroup_i ref_weight       changiness
+			elem = {structure_total_i++, elem.group, subgroup_count, 0,         elem.ref_weight, elem.changiness};
+		}
 	}
 
 	return NULL;
@@ -231,6 +258,12 @@ int main(int argc, char **argv)
 		}
 	}
 
+	int structure_tree_depth;
+	std::cout << "Enter structure tree depth: ";
+	std::cin >> structure_tree_depth;
+	structure_forwardTree(0, structure_tree_depth);
+
+	/*
 	// Harmonic diffuse test
 	uint32_t *weights = (uint32_t*) malloc(48 * sizeof(uint32_t));
 	for(int i = 0; i < 48; i++) {
@@ -300,12 +333,15 @@ int main(int argc, char **argv)
 	for(int i = 0; i < 48; i++)
 		if(weights[i] > treshold)
 			add_tone(i - 24, tone_count * TIME_UNIT, (tone_count+1) * TIME_UNIT, 0x20'00, 0, instruments, samples);
+	*/
 
+	/*
 	std::ofstream wav_file("sample.wav");
 	WavHeader header(tone_count+1);
 	wav_file.write((char*) &header, sizeof(WavHeader));
 	wav_file.write((char*) samples, (tone_count+1) * TIME_UNIT * sizeof(int16_t));
 	wav_file.close();
+	*/
 
 	//unload_primes();
 
