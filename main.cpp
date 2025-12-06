@@ -8,6 +8,7 @@
 #define _USE_MATH_DEFINES
 #include <cmath>
 #include <chrono>
+#include <algorithm>
 
 #define SAMPLERATE 0x1'00'00 // Sample rate of the output WAV file
 #define BASE_TONE 440.0 // Tuning
@@ -197,6 +198,14 @@ uint32_t relation_ptolemaic(int16_t pitch_d)
 
 
 
+struct WeightedTone
+{
+	int16_t pitch;
+	uint32_t weight;
+};
+
+
+
 int main(int argc, char **argv)
 {
 	// Seeding
@@ -282,6 +291,28 @@ int main(int argc, char **argv)
 		}
 	}
 
+	WeightedTone *weighted_tones = (WeightedTone*) malloc(48 * sizeof(WeightedTone));
+	for(int i = 0; i < 48; i++)
+		weighted_tones[i] = {i - 24, weights[i]};
+	std::sort(weighted_tones, weighted_tones + 48, [=](WeightedTone a, WeightedTone b){return a.weight > b.weight;});
+	int accepted_tones;
+	uint64_t cum_weight = 0;
+	for(int i = 0; i < 48; i++)
+		cum_weight += weighted_tones[i].weight;
+	const uint64_t target_weight = cum_weight / 3;
+	cum_weight = 0;
+	for(accepted_tones = 0; (cum_weight < target_weight) && (accepted_tones < 48); accepted_tones++)
+		cum_weight += weighted_tones[accepted_tones].weight;
+	std::sort(weighted_tones, weighted_tones + accepted_tones, [=](WeightedTone a, WeightedTone b){return a.pitch < b.pitch;});
+	int16_t *samples = (int16_t*) malloc((accepted_tones + 4) * TIME_UNIT * sizeof(int16_t));
+	for(int i = 0; i < (TIME_UNIT * (accepted_tones+4)); i++)
+		samples[i] = 0;
+	for(int i = 0; i < accepted_tones; i++)
+		add_tone(weighted_tones[i].pitch, i * TIME_UNIT, (i + 1) * TIME_UNIT, 0x80'00, 0, instruments, samples);
+	for(int i = 0; i < accepted_tones; i++)
+		add_tone(weighted_tones[i].pitch, (accepted_tones + 0) * TIME_UNIT, (accepted_tones + 4) * TIME_UNIT, 0x20'00, 0, instruments, samples);
+
+	/*
 	uint32_t treshold = 3 << 27;
 
 	int tone_count = 0;
@@ -299,12 +330,14 @@ int main(int argc, char **argv)
 		}
 	for(int i = 0; i < 48; i++)
 		if(weights[i] > treshold)
-			add_tone(i - 24, tone_count * TIME_UNIT, (tone_count+1) * TIME_UNIT, 0x20'00, 0, instruments, samples);
+			add_tone(i - 24, tone_count * TIME_UNIT, (tone_count+1) * TIME_UNIT, 0x20'00, 0, instruments, samples);*/
 
 	std::ofstream wav_file("sample.wav");
-	WavHeader header(tone_count+1);
+	//WavHeader header(tone_count+1);
+	WavHeader header(accepted_tones + 4);
 	wav_file.write((char*) &header, sizeof(WavHeader));
-	wav_file.write((char*) samples, (tone_count+1) * TIME_UNIT * sizeof(int16_t));
+	//wav_file.write((char*) samples, (tone_count+1) * TIME_UNIT * sizeof(int16_t));
+	wav_file.write((char*) samples, (accepted_tones + 4) * TIME_UNIT * sizeof(int16_t));
 	wav_file.close();
 
 	//unload_primes();
