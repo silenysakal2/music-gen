@@ -8,3 +8,7 @@ main
 
 # Output files
 *.wav
+
+# ipynb
+.ipynb_checkpoints
+.ipynb_checkpoints/*
