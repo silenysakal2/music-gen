@@ -70,6 +70,7 @@ struct StructureLevel
 	uint32_t changiness; // How much it changes the values of the less-significant levels + how much probability there is to make things different when going to the next group of this level
 };
 
+/*
 StructureGroup *structure_forwardTree(uint32_t structure_complexity, uint8_t tree_depth, uint16_t *structure_size)
 {
 	std::vector<StructureGroup> structure;
@@ -114,7 +115,7 @@ StructureGroup *structure_forwardTree(uint32_t structure_complexity, uint8_t tre
 	memcpy(output, structure.data(), (structure.size() - tree_depth - 1) * sizeof(StructureGroup));
 
 	return output;
-}
+}*/
 
 
 
@@ -183,6 +184,23 @@ void unload_primes()
 	free(primes);
 }
 
+// Dissonances
+double *dissonances;
+void load_dissonances()
+{
+	std::ifstream dissonances_file("dissonance_wellTemperament_16octaves.bin", std::ios::binary | std::ios::ate);
+	size_t file_size = dissonances_file.tellg();
+	dissonances = (double*) malloc((32 * 12 + 1) * sizeof(double));
+	dissonances_file.seekg(0, std::ios::beg);
+	dissonances_file.read((char*) dissonances, file_size);
+	dissonances_file.close();
+	dissonances += (16 * 12);
+}
+void unload_dissonances()
+{
+	free(dissonances - (16 * 12));
+}
+
 
 
 
@@ -192,7 +210,7 @@ void unload_primes()
 */
 uint32_t relation_ptolemaic(int16_t pitch_d)
 {
-	const uint8_t OCTAVE_LOCAL_NONTWO[12] = {
+	static const uint8_t OCTAVE_LOCAL_NONTWO[12] = {
 		0, // Unison
 		8, // Minor second (16:15)
 		6, // Major second (9:8)
@@ -223,7 +241,12 @@ uint32_t relation_ptolemaic(int16_t pitch_d)
 
 	uint8_t octave_relative = (pitch_d >= 0) ? (pitch_d % 12) : (pitch_d % 12 + 12);
 	int16_t octaves = (pitch_d - octave_relative) / 12;
-	return OCTAVE_LOCAL_NONTWO[octave_relative] + (2 * abs(octaves + OCTAVE_LOCAL_TWOES[octave_relative]));
+	return (OCTAVE_LOCAL_NONTWO[octave_relative] + (2 * abs(octaves + OCTAVE_LOCAL_TWOES[octave_relative]))) * 0x8'00; // Scale so that the maximum is about 0x1'00'00
+}
+
+uint32_t relation_dissonance(int16_t pitch_d)
+{
+	return (uint32_t) (dissonances[pitch_d] * 0x1'00'00);
 }
 
 
@@ -254,6 +277,9 @@ int main(int argc, char **argv)
 	}
 
 	//load_primes();
+	std::cout << "Ahoj" << std::endl;
+	load_dissonances();
+	std::cout << "Ahoj" << std::endl;
 
 	// Old instrument generator, MIDI is the way to go; generates a sampled version of an instrument, that is then pitch-shifted when add_tone is called.
 	uint16_t instrument_count = 1;
@@ -270,6 +296,7 @@ int main(int argc, char **argv)
 		}
 	}
 
+	/*
 	int structure_tree_depth;
 	std::cout << "Enter structure tree depth: ";
 	std::cin >> structure_tree_depth;
@@ -289,18 +316,22 @@ int main(int argc, char **argv)
 	for(int i = 0; i < structure_tree_depth; i++)
 		std::cout << "--";
 	std::cout << '\n';
+	*/
 
-	/*
-	// Harmonic diffuse test
+
+	// Harmony diffuse test
 	uint32_t *weights = (uint32_t*) malloc(48 * sizeof(uint32_t));
-	for(int i = 0; i < 48; i++) {
-		weights[i] = (1 << 29) + (roughly_gauss_0() >> 1);
-	}
+	/*for(int i = 0; i < 48; i++)
+		weights[i] = (roughly_gauss_0() >> 15) + (3 << 14);*/
+	for(int i = 0; i < 48; i++)
+		weights[i] = ((roughly_gauss_0() >> 15) + (3 << 14)) * std::min(i, 48 - i) / 12;
 	uint32_t *weights2 = (uint32_t*) malloc(48 * sizeof(uint32_t));
 	for(int i = 0; i < 48; i++) {
 		std::cout << i << '\t';
-		for(int index = 0; index < (weights[i] >> 24); index++) {
-			if(!(index & 0xf))
+		for(int index = 0; index < (weights[i] >> 10); index++) {
+			if(!(index & 0x3f))
+				std::cout << '|';
+			else if(!(index & 0xf))
 				std::cout << ' ';
 			else if(!(index & 3))
 				std::cout << '-';
@@ -318,11 +349,11 @@ int main(int argc, char **argv)
 				weights2[i] = weights[i];
 			for(int a = 0; a < 48; a++)
 				for(int b = 0; b < 48; b++)
-					weights2[a] -= ((uint64_t) weights[a] * weights[b] * relation_ptolemaic(a - b)) >> 40;
+					weights2[a] -= ((uint64_t) weights[a] * weights[b] * relation_dissonance(a - b)) >> 44;
 			int64_t sum = 0;
 			for(int i = 0; i < 48; i++)
 				sum += weights[i];
-			int64_t inc = ((((int64_t) 48 << 29) - sum) << 32) / sum; // = ((1 << 29) - sum) / 48;
+			int64_t inc = ((((int64_t) 48 << 16) - sum) << 32) / sum; // = ((1 << 29) - sum) / 48;
 			for(int i = 0; i < 48; i++)
 				weights2[i] += (weights2[i] * inc) >> 32;
 			uint32_t *tmp = weights;
@@ -331,8 +362,10 @@ int main(int argc, char **argv)
 		}
 		for(int i = 0; i < 48; i++) {
 			std::cout << i << '\t';
-			for(int index = 0; index < (weights[i] >> 24); index++) {
-				if(!(index & 0xf))
+			for(int index = 0; index < (weights[i] >> 10); index++) {
+				if(!(index & 0x3f))
+					std::cout << '|';
+				else if(!(index & 0xf))
 					std::cout << ' ';
 				else if(!(index & 3))
 					std::cout << '-';
@@ -340,11 +373,20 @@ int main(int argc, char **argv)
 			}
 			std::cout << '\n';
 		}
+		uint64_t complexity_total = 0;
+		for(int a = 0; a < 48; a++)
+			for(int b = 0; b < 48; b++)
+				complexity_total += (uint64_t) weights[a] * weights[b] * relation_dissonance(a - b);
+		std::cout << "Complexity total: " << complexity_total << '\n';
+		uint64_t sum = 0;
+		for(int i = 0; i < 48; i++)
+			sum += weights[i];
+		std::cout << "Weight sum: " << sum << '\n';
 	}
 
 	WeightedTone *weighted_tones = (WeightedTone*) malloc(48 * sizeof(WeightedTone));
 	for(int i = 0; i < 48; i++)
-		weighted_tones[i] = {i - 24, weights[i]};
+		weighted_tones[i] = {(int16_t) (i - 24), weights[i]};
 	std::sort(weighted_tones, weighted_tones + 48, [=](WeightedTone a, WeightedTone b){return a.weight > b.weight;});
 	int accepted_tones;
 	uint64_t cum_weight = 0;
@@ -362,9 +404,8 @@ int main(int argc, char **argv)
 		add_tone(weighted_tones[i].pitch, i * TIME_UNIT, (i + 1) * TIME_UNIT, 0x80'00, 0, instruments, samples);
 	for(int i = 0; i < accepted_tones; i++)
 		add_tone(weighted_tones[i].pitch, (accepted_tones + 0) * TIME_UNIT, (accepted_tones + 4) * TIME_UNIT, 0x20'00, 0, instruments, samples);
-	*/
 
-	/*
+/*
 	uint32_t treshold = 3 << 27;
 
 	int tone_count = 0;
@@ -382,17 +423,20 @@ int main(int argc, char **argv)
 		}
 	for(int i = 0; i < 48; i++)
 		if(weights[i] > treshold)
-			add_tone(i - 24, tone_count * TIME_UNIT, (tone_count+1) * TIME_UNIT, 0x20'00, 0, instruments, samples);*/
+			add_tone(i - 24, tone_count * TIME_UNIT, (tone_count+1) * TIME_UNIT, 0x20'00, 0, instruments, samples);
+			*/
 
-	/*std::ofstream wav_file("sample.wav");
+
+	std::ofstream wav_file("sample.wav");
 	//WavHeader header(tone_count+1);
 	WavHeader header(accepted_tones + 4);
 	wav_file.write((char*) &header, sizeof(WavHeader));
 	//wav_file.write((char*) samples, (tone_count+1) * TIME_UNIT * sizeof(int16_t));
 	wav_file.write((char*) samples, (accepted_tones + 4) * TIME_UNIT * sizeof(int16_t));
-	wav_file.close();*/
+	wav_file.close();
 
 	//unload_primes();
+	unload_dissonances();
 
 	return 0;
 }
