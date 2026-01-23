@@ -1,8 +1,11 @@
 <assignment>
 	<structure generator="basic">
-		complexness 0x20000
+		complexity 0x20000
 	</structure>
-	<melody generator="image">
-		source ./smiley_face.png
-	</melody>
+	<harmony generator="diffuse">
+		target_complexity 10000
+		balance_treshold 100
+		iteration_limit 1000000
+		relation 1000
+	</harmony>
 </assignment>
