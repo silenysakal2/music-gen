@@ -276,10 +276,22 @@ int main(int argc, char **argv)
 		}
 	}
 
+	// Setting the pitch range
+	int16_t pitch_min, pitch_max; // inclusive, exclusive
+	uint16_t pitch_range;
+	{
+		std::cout << "Enter pitch range (uint16): " << std::flush;
+		std::cin >> pitch_range;
+		if(pitch_range < 2) {
+			std::cerr << "Pitch range must be at least 2.\n";
+			throw std::runtime_error("Pitch range must be at least 2.");
+		}
+		pitch_min = -((int16_t) (pitch_range / 2));
+		pitch_max = (pitch_range / 2) + (pitch_range & 1);
+	}
+
 	//load_primes();
-	std::cout << "Ahoj" << std::endl;
 	load_dissonances();
-	std::cout << "Ahoj" << std::endl;
 
 	// Old instrument generator, MIDI is the way to go; generates a sampled version of an instrument, that is then pitch-shifted when add_tone is called.
 	uint16_t instrument_count = 1;
@@ -320,13 +332,35 @@ int main(int argc, char **argv)
 
 
 	// Harmony diffuse test
-	uint32_t *weights = (uint32_t*) malloc(48 * sizeof(uint32_t));
+	uint32_t *target_dissonances = (uint32_t*) malloc(pitch_range * sizeof(uint32_t)); // Relative dissonances, they don't sum up to a constant now
+	for(uint16_t i = 0; i < std::min(16, pitch_range / 2); i++)
+		target_dissonances[i] = (pitch_range >= 32) ? ((i << 16) / 16) : (((i + 16 - (pitch_range / 2)) << 16) / 16);
+	for(uint16_t i = std::min(16, pitch_range / 2); i < std::max(pitch_range - 16, pitch_range / 2); i++)
+		target_dissonances[i] = 1 << 16;
+	for(uint16_t i = std::max(pitch_range - 16, pitch_range / 2); i < pitch_range; i++)
+		target_dissonances[i] = (pitch_range >= 32) ? (((pitch_range - i) << 16) / 16) : (((16 + (pitch_range / 2) - i) << 16) / 16);
+
+	// Set the initial weights
+	uint32_t *weights = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
 	/*for(int i = 0; i < 48; i++)
 		weights[i] = (roughly_gauss_0() >> 15) + (3 << 14);*/
-	for(int i = 0; i < 48; i++)
-		weights[i] = ((roughly_gauss_0() >> 15) + (3 << 14)) * std::min(i, 48 - i) / 12;
-	uint32_t *weights2 = (uint32_t*) malloc(48 * sizeof(uint32_t));
-	for(int i = 0; i < 48; i++) {
+	for(uint16_t i = 0; i < pitch_range; i++)
+		weights[i] = (((uint64_t) roughly_gauss_0() + (3 << 29)) * target_dissonances[i]) >> 31;
+	uint32_t *weights2 = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
+
+	// Scale the dissonances so that they sum up to 2^32
+	{
+		uint64_t target_dissonance_sum = (pitch_range >= 32) ? ((uint64_t) pitch_range * 0x1'00'00 - (0x1'00'00 * 16)) : ((uint64_t) pitch_range * 0x1'00'00 - ((pitch_range & 1) ? ((pitch_range-1) * (pitch_range+1) * 0x4'00) : (pitch_range * pitch_range * 0x4'00)));
+		for(uint16_t i = 0; i < pitch_range; i++)
+			target_dissonances[i] = ((uint64_t) target_dissonances[i] << 32) / target_dissonance_sum;
+
+		target_dissonance_sum = 0;
+		for(int i = 0; i < pitch_range; i++)
+			target_dissonance_sum += target_dissonances[i];
+		std::cout << "Expected " << 0x1'00'00'00'00 << " got " << target_dissonance_sum << '\n';
+	}
+
+	for(uint16_t i = 0; i < pitch_range; i++) {
 		std::cout << i << '\t';
 		for(int index = 0; index < (weights[i] >> 10); index++) {
 			if(!(index & 0x3f))
@@ -345,22 +379,22 @@ int main(int argc, char **argv)
 		if(count == 0)
 			break;
 		for(int it_i = 0; it_i < count; it_i++) {
-			for(int i = 0; i < 48; i++)
+			for(uint16_t i = 0; i < pitch_range; i++)
 				weights2[i] = weights[i];
-			for(int a = 0; a < 48; a++)
-				for(int b = 0; b < 48; b++)
+			for(uint16_t a = 0; a < pitch_range; a++)
+				for(uint16_t b = 0; b < pitch_range; b++)
 					weights2[a] -= ((uint64_t) weights[a] * weights[b] * relation_dissonance(a - b)) >> 44;
 			int64_t sum = 0;
-			for(int i = 0; i < 48; i++)
+			for(uint16_t i = 0; i < pitch_range; i++)
 				sum += weights[i];
-			int64_t inc = ((((int64_t) 48 << 16) - sum) << 32) / sum; // = ((1 << 29) - sum) / 48;
-			for(int i = 0; i < 48; i++)
+			int64_t inc = ((((int64_t) pitch_range << 16) - sum) << 32) / sum; // = ((1 << 29) - sum) / 48;
+			for(uint16_t i = 0; i < pitch_range; i++)
 				weights2[i] += (weights2[i] * inc) >> 32;
 			uint32_t *tmp = weights;
 			weights = weights2;
 			weights2 = tmp;
 		}
-		for(int i = 0; i < 48; i++) {
+		for(uint16_t i = 0; i < pitch_range; i++) {
 			std::cout << i << '\t';
 			for(int index = 0; index < (weights[i] >> 10); index++) {
 				if(!(index & 0x3f))
@@ -374,8 +408,8 @@ int main(int argc, char **argv)
 			std::cout << '\n';
 		}
 		uint64_t complexity_total = 0;
-		for(int a = 0; a < 48; a++)
-			for(int b = 0; b < 48; b++)
+		for(uint16_t a = 0; a < pitch_range; a++)
+			for(uint16_t b = 0; b < pitch_range; b++)
 				complexity_total += (uint64_t) weights[a] * weights[b] * relation_dissonance(a - b);
 		std::cout << "Complexity total: " << complexity_total << '\n';
 		uint64_t sum = 0;
@@ -384,17 +418,17 @@ int main(int argc, char **argv)
 		std::cout << "Weight sum: " << sum << '\n';
 	}
 
-	WeightedTone *weighted_tones = (WeightedTone*) malloc(48 * sizeof(WeightedTone));
-	for(int i = 0; i < 48; i++)
-		weighted_tones[i] = {(int16_t) (i - 24), weights[i]};
-	std::sort(weighted_tones, weighted_tones + 48, [=](WeightedTone a, WeightedTone b){return a.weight > b.weight;});
-	int accepted_tones;
+	WeightedTone *weighted_tones = (WeightedTone*) malloc(pitch_range * sizeof(WeightedTone));
+	for(uint16_t i = 0; i < pitch_range; i++)
+		weighted_tones[i] = {(int16_t) (i + pitch_min), weights[i]};
+	std::sort(weighted_tones, weighted_tones + pitch_range, [=](WeightedTone a, WeightedTone b){return a.weight > b.weight;});
+	uint16_t accepted_tones;
 	uint64_t cum_weight = 0;
-	for(int i = 0; i < 48; i++)
+	for(uint16_t i = 0; i < pitch_range; i++)
 		cum_weight += weighted_tones[i].weight;
 	const uint64_t target_weight = cum_weight / 3;
 	cum_weight = 0;
-	for(accepted_tones = 0; (cum_weight < target_weight) && (accepted_tones < 48); accepted_tones++)
+	for(accepted_tones = 0; (cum_weight < target_weight) && (accepted_tones < pitch_range); accepted_tones++)
 		cum_weight += weighted_tones[accepted_tones].weight;
 	std::sort(weighted_tones, weighted_tones + accepted_tones, [=](WeightedTone a, WeightedTone b){return a.pitch < b.pitch;});
 	int16_t *samples = (int16_t*) malloc((accepted_tones + 4) * TIME_UNIT * sizeof(int16_t));
