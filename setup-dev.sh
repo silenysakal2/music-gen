@@ -6,11 +6,16 @@ run () {
 		mpv --loop sample.wav
 	fi
 }
-unlyrun () {
+onlyrun () {
 	./main
 }
 bnr () {
 	if build; then
 		run
+	fi
+}
+bnor () {
+	if build; then
+		onlyrun
 	fi
 }
