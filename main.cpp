@@ -332,20 +332,32 @@ int main(int argc, char **argv)
 
 
 	// Harmony diffuse test
+	const uint16_t cutoff_size = 16; // NOTE: if you change this number from 16, the sum formula will not work.
 	uint32_t *target_relative_complexities = (uint32_t*) malloc(pitch_range * sizeof(uint32_t)); // Relative dissonances, they don't sum up to a constant yet
-	for(uint16_t i = 0; i < std::min(16, pitch_range / 2); i++)
-		target_relative_complexities[i] = (pitch_range >= 32) ? ((i << 16) / 16) : (((i + 16 - (pitch_range / 2)) << 16) / 16);
+	for(uint16_t i = 0; i < std::min(cutoff_size, (uint16_t) (pitch_range / 2)); i++)
+		target_relative_complexities[i] = ((uint32_t) i << 12) + (1 << 11);
 	for(uint16_t i = std::min(16, pitch_range / 2); i < std::max(pitch_range - 16, pitch_range / 2); i++)
 		target_relative_complexities[i] = 1 << 16;
 	for(uint16_t i = std::max(pitch_range - 16, pitch_range / 2); i < pitch_range; i++)
-		target_relative_complexities[i] = (pitch_range >= 32) ? (((pitch_range - i) << 16) / 16) : (((16 + (pitch_range / 2) - i) << 16) / 16);
+		target_relative_complexities[i] = (((uint32_t) pitch_range - i) << 12) - (1 << 11);
+
+	// Scale the target relative complexities so that they sum up to 2^32
+	{
+		uint64_t target_complexity_sum = (pitch_range >= 32) ? ((uint64_t) pitch_range * 0x1'00'00 - (0x1'00'00 * 16)) : ((uint64_t) pitch_range * 0x1'00'00 - ((pitch_range & 1) ? ((pitch_range-1) * (pitch_range+1) * 0x4'00) : (pitch_range * pitch_range * 0x4'00)));
+		/*uint64_t target_complexity_sum = 0;
+		for(uint16_t i = 0; i < pitch_range; i++)
+			target_complexity_sum += target_relative_complexities[i];*/
+
+		for(uint16_t i = 0; i < pitch_range; i++)
+			target_relative_complexities[i] = ((uint64_t) target_relative_complexities[i] << 32) / target_complexity_sum;
+	}
 
 	// Set the initial weights
 	uint32_t *weights = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
 	/*for(int i = 0; i < 48; i++)
 		weights[i] = (roughly_gauss_0() >> 15) + (3 << 14);*/
 	for(uint16_t i = 0; i < pitch_range; i++)
-		weights[i] = (((uint64_t) roughly_gauss_0() + (3 << 24)) * target_relative_complexities[i]) >> 31;
+		weights[i] = (((uint64_t) roughly_gauss_0() + (3 << 28)) * target_relative_complexities[i]) >> 31;
 	// Scale them to sum up to 2^32
 	uint64_t sum = 0;
 	for(uint16_t i = 0; i < pitch_range; i++)
@@ -355,13 +367,6 @@ int main(int argc, char **argv)
 		weights[i] = (weights[i] * mul) >> 32;
 
 	uint32_t *weights2 = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
-
-	// Scale the dissonances so that they sum up to 2^32
-	{
-		uint64_t target_dissonance_sum = (pitch_range >= 32) ? ((uint64_t) pitch_range * 0x1'00'00 - (0x1'00'00 * 16)) : ((uint64_t) pitch_range * 0x1'00'00 - ((pitch_range & 1) ? ((pitch_range-1) * (pitch_range+1) * 0x4'00) : (pitch_range * pitch_range * 0x4'00)));
-		for(uint16_t i = 0; i < pitch_range; i++)
-			target_relative_complexities[i] = ((uint64_t) target_relative_complexities[i] << 32) / target_dissonance_sum;
-	}
 
 	for(uint16_t i = 0; i < pitch_range; i++) {
 		std::cout << i << '\t';
@@ -386,7 +391,7 @@ int main(int argc, char **argv)
 				weights2[i] = weights[i];
 
 			// Evaluate current complexity
-			const uint64_t target_complexity = 800000000000 * pitch_range;
+			const uint64_t target_complexity = 800000000000 * 52;
 			uint64_t complexity_total = 0;
 			for(uint16_t a = 0; a < pitch_range; a++)
 				for(uint16_t b = 0; b < pitch_range; b++)
@@ -397,6 +402,8 @@ int main(int argc, char **argv)
 				uint64_t current_complexity = 0;
 				for(uint16_t b = 0; b < pitch_range; b++)
 					current_complexity += (((uint64_t) weights[a] * weights[b]) >> 32) * relation_dissonance(a - b);
+				current_complexity /= target_relative_complexities[a];
+				current_complexity <<= 28;
 				uint64_t current_target_complexity = target_relative_complexities[a] * (target_complexity >> 32);
 				if(current_complexity > current_target_complexity)
 					weights2[a] -= current_complexity >> 20;
@@ -443,12 +450,9 @@ int main(int argc, char **argv)
 	for(uint16_t i = 0; i < pitch_range; i++)
 		weighted_tones[i] = {(int16_t) (i + pitch_min), weights[i]};
 	std::sort(weighted_tones, weighted_tones + pitch_range, [=](WeightedTone a, WeightedTone b){return a.weight > b.weight;});
+	const uint32_t target_weight = 0x80'00'00'00;
+	uint32_t cum_weight = 0;
 	uint16_t accepted_tones;
-	uint64_t cum_weight = 0;
-	for(uint16_t i = 0; i < pitch_range; i++)
-		cum_weight += weighted_tones[i].weight;
-	const uint64_t target_weight = cum_weight / 3;
-	cum_weight = 0;
 	for(accepted_tones = 0; (cum_weight < target_weight) && (accepted_tones < pitch_range); accepted_tones++)
 		cum_weight += weighted_tones[accepted_tones].weight;
 	std::sort(weighted_tones, weighted_tones + accepted_tones, [=](WeightedTone a, WeightedTone b){return a.pitch < b.pitch;});
