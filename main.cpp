@@ -370,7 +370,7 @@ int main(int argc, char **argv)
 
 	for(uint16_t i = 0; i < pitch_range; i++) {
 		std::cout << i << '\t';
-		for(int index = 0; index < (weights[i] >> 21); index++) {
+		for(int index = 0; index < (weights[i] >> 22); index++) {
 			if(!(index & 0x3f))
 				std::cout << '|';
 			else if(!(index & 0xf))
@@ -381,21 +381,21 @@ int main(int argc, char **argv)
 		}
 		std::cout << '\n';
 	}
+
+	int *skipped_counts = (int*) malloc(pitch_range * sizeof(int));
 	while(true) {
 		int count;
 		std::cin >> count;
 		if(count == 0)
 			break;
+		for(uint16_t i = 0; i < pitch_range; i++)
+			skipped_counts[i] = 0;
 		for(int it_i = 0; it_i < count; it_i++) {
 			for(uint16_t i = 0; i < pitch_range; i++)
 				weights2[i] = weights[i];
 
-			// Evaluate current complexity
-			const uint64_t target_complexity = 800000000000 * 52;
-			uint64_t complexity_total = 0;
-			for(uint16_t a = 0; a < pitch_range; a++)
-				for(uint16_t b = 0; b < pitch_range; b++)
-					complexity_total += (((uint64_t) weights[a] * weights[b]) >> 32) * relation_dissonance(a - b);
+			//const uint64_t target_complexity = 800000000000 * 64;
+			const uint64_t target_complexity = 800000000000 * 48;
 
 			// Improve harmony
 			for(uint16_t a = 0; a < pitch_range; a++) {
@@ -406,7 +406,9 @@ int main(int argc, char **argv)
 				current_complexity <<= 28;
 				uint64_t current_target_complexity = target_relative_complexities[a] * (target_complexity >> 32);
 				if(current_complexity > current_target_complexity)
-					weights2[a] -= current_complexity >> 20;
+					weights2[a] -= (current_complexity - current_target_complexity) >> 20;
+				else
+					skipped_counts[a]++;
 			}
 
 			// Scale to sum up to 2^32
@@ -422,8 +424,8 @@ int main(int argc, char **argv)
 			weights2 = tmp;
 		}
 		for(uint16_t i = 0; i < pitch_range; i++) {
-			std::cout << i << '\t';
-			for(int index = 0; index < (weights[i] >> 21); index++) {
+			std::cout << i << '\t' << skipped_counts[i] << '\t';
+			for(int index = 0; index < (weights[i] >> 22); index++) {
 				if(!(index & 0x3f))
 					std::cout << '|';
 				else if(!(index & 0xf))
@@ -456,13 +458,28 @@ int main(int argc, char **argv)
 	for(accepted_tones = 0; (cum_weight < target_weight) && (accepted_tones < pitch_range); accepted_tones++)
 		cum_weight += weighted_tones[accepted_tones].weight;
 	std::sort(weighted_tones, weighted_tones + accepted_tones, [=](WeightedTone a, WeightedTone b){return a.pitch < b.pitch;});
-	int16_t *samples = (int16_t*) malloc((accepted_tones + 4) * TIME_UNIT * sizeof(int16_t));
-	for(int i = 0; i < (TIME_UNIT * (accepted_tones+4)); i++)
+
+	int16_t *samples = (int16_t*) malloc((accepted_tones + 4 + 20 + 4) * TIME_UNIT * sizeof(int16_t));
+	for(int i = 0; i < (TIME_UNIT * (accepted_tones+4+20+4)); i++)
 		samples[i] = 0;
 	for(int i = 0; i < accepted_tones; i++)
 		add_tone(weighted_tones[i].pitch, i * TIME_UNIT, (i + 1) * TIME_UNIT, 0x80'00, 0, instruments, samples);
 	for(int i = 0; i < accepted_tones; i++)
 		add_tone(weighted_tones[i].pitch, (accepted_tones + 0) * TIME_UNIT, (accepted_tones + 4) * TIME_UNIT, 0x20'00, 0, instruments, samples);
+
+	// Prefix sums
+	for(int i = 1; i < pitch_range; i++)
+		weights[i] += weights[i-1];
+	weights[pitch_range-1] = 0xff'ff'ff'ff; // Sneaky fix
+	for(int i = 0; i < 16; i++) {
+		uint32_t count = roughly_gauss_0() >> 29;
+		for(int index = 0; index < count; index++) {
+			int16_t pitch = (int16_t) (std::lower_bound(weights, weights + pitch_range, u32_rand()) - weights) + pitch_min;
+			uint32_t start = i;
+			uint32_t end = start + (u32_rand() >> 30);
+			add_tone(pitch, (start + accepted_tones + 4) * TIME_UNIT, (end + accepted_tones + 5) * TIME_UNIT, 0x20'00, 0, instruments, samples);
+		}
+	}
 
 /*
 	uint32_t treshold = 3 << 27;
@@ -488,10 +505,10 @@ int main(int argc, char **argv)
 
 	std::ofstream wav_file("sample.wav");
 	//WavHeader header(tone_count+1);
-	WavHeader header(accepted_tones + 4);
+	WavHeader header(accepted_tones + 4 + 16 + 4);
 	wav_file.write((char*) &header, sizeof(WavHeader));
 	//wav_file.write((char*) samples, (tone_count+1) * TIME_UNIT * sizeof(int16_t));
-	wav_file.write((char*) samples, (accepted_tones + 4) * TIME_UNIT * sizeof(int16_t));
+	wav_file.write((char*) samples, (accepted_tones + 4 + 16 + 4) * TIME_UNIT * sizeof(int16_t));
 	wav_file.close();
 
 	//unload_primes();
