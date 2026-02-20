@@ -9,6 +9,7 @@
 #include <cmath>
 #include <chrono>
 #include <algorithm>
+#include <unistd.h>
 
 #define SAMPLERATE 0x1'00'00 // Sample rate of the output WAV file
 #define BASE_TONE 440.0 // Tuning
@@ -184,69 +185,167 @@ void unload_primes()
 	free(primes);
 }
 
-// Dissonances
-double *dissonances;
-void load_dissonances()
+
+
+namespace harmony
 {
-	std::ifstream dissonances_file("dissonance_wellTemperament_16octaves.bin", std::ios::binary | std::ios::ate);
-	size_t file_size = dissonances_file.tellg();
-	dissonances = (double*) malloc((32 * 12 + 1) * sizeof(double));
-	dissonances_file.seekg(0, std::ios::beg);
-	dissonances_file.read((char*) dissonances, file_size);
-	dissonances_file.close();
-	dissonances += (16 * 12);
-}
-void unload_dissonances()
-{
-	free(dissonances - (16 * 12));
-}
+	// Dissonances
+	double *dissonances;
+	void load_dissonances()
+	{
+		std::ifstream dissonances_file("dissonance_wellTemperament_16octaves.bin", std::ios::binary | std::ios::ate);
+		size_t file_size = dissonances_file.tellg();
+		dissonances = (double*) malloc((32 * 12 + 1) * sizeof(double));
+		dissonances_file.seekg(0, std::ios::beg);
+		dissonances_file.read((char*) dissonances, file_size);
+		dissonances_file.close();
+		dissonances += (16 * 12);
+	}
+	void unload_dissonances()
+	{
+		free(dissonances - (16 * 12));
+	}
 
 
+	// Two-tone complexity models
+
+	uint32_t complexity_ptolemaic(int16_t pitch_d)
+	{
+		static const uint8_t OCTAVE_LOCAL_NONTWO[12] = {
+			0, // Unison
+			8, // Minor second (16:15)
+			6, // Major second (9:8)
+			8, // Minor third (6:5)
+			5, // Major third (5:4)
+			3, // Perfect fourth (4:3)
+			11, // The one in between (45:32 or 64:45; I'm picking the first)
+			3, // Perfect fifth (3:2)
+			5, // Minor sixth (8:5)
+			8, // Major sixth (5:3)
+			6, // Minor seventh (16:9)
+			8, // Major seventh (15:8)
+		};
+		static const int8_t OCTAVE_LOCAL_TWOES[12] = {
+			0, // Unison
+			4, // Minor second (16:15)
+			-3, // Major second (9:8)
+			1, // Minor third (6:5)
+			-2, // Major third (5:4)
+			2, // Perfect fourth (4:3)
+			-5, // The one in between (45:32 or 64:45; I'm picking the first)
+			-1, // Perfect fifth (3:2)
+			3, // Minor sixth (8:5)
+			0, // Major sixth (5:3)
+			4, // Minor seventh (16:9)
+			-3, // Major seventh (15:8)
+		};
+
+		uint8_t octave_relative = (pitch_d >= 0) ? (pitch_d % 12) : (pitch_d % 12 + 12);
+		int16_t octaves = (pitch_d - octave_relative) / 12;
+		return (OCTAVE_LOCAL_NONTWO[octave_relative] + (2 * abs(octaves + OCTAVE_LOCAL_TWOES[octave_relative]))) * 0x8'00; // Scale so that the maximum is about 0x1'00'00
+	}
+
+	uint32_t complexity_dissonance(int16_t pitch_d)
+	{
+		return (uint32_t) (dissonances[pitch_d] * 0x1'00'00);
+	}
 
 
-// Harmonic relation models
-/*
-   Returns the sum of prime factors in between the two tones. The greater the number, the less related the tones are.
-*/
-uint32_t relation_ptolemaic(int16_t pitch_d)
-{
-	static const uint8_t OCTAVE_LOCAL_NONTWO[12] = {
-		0, // Unison
-		8, // Minor second (16:15)
-		6, // Major second (9:8)
-		8, // Minor third (6:5)
-		5, // Major third (5:4)
-		3, // Perfect fourth (4:3)
-		11, // The one in between (45:32 or 64:45; I'm picking the first)
-		3, // Perfect fifth (3:2)
-		5, // Minor sixth (8:5)
-		8, // Major sixth (5:3)
-		6, // Minor seventh (16:9)
-		8, // Major seventh (15:8)
-	};
-	const int8_t OCTAVE_LOCAL_TWOES[12] = {
-		0, // Unison
-		4, // Minor second (16:15)
-		-3, // Major second (9:8)
-		1, // Minor third (6:5)
-		-2, // Major third (5:4)
-		2, // Perfect fourth (4:3)
-		-5, // The one in between (45:32 or 64:45; I'm picking the first)
-		-1, // Perfect fifth (3:2)
-		3, // Minor sixth (8:5)
-		0, // Major sixth (5:3)
-		4, // Minor seventh (16:9)
-		-3, // Major seventh (15:8)
-	};
+	// TODO: In the future, I'd like to implement an early stop so not all the iterations have to occur. That's why it's called `iteration_limit` rather than `iteration_count`.
+	uint32_t *generate_harmony(uint16_t pitch_range, uint32_t target_complexity, uint32_t iteration_limit, uint32_t *target_relative_complexities = NULL, uint32_t *weights = NULL, bool custom_initial_weights = false)
+	{
+		// Ensure target relative complexities are defined
+		bool target_relative_complexities_defined = true;
+		if(!target_relative_complexities) {
+			target_relative_complexities_defined = false;
+			target_relative_complexities = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
+			const uint16_t cutoff_size = 16; // NOTE: if you change this number from 16, the sum formula will not work.
+			for(uint16_t i = 0; i < std::min(cutoff_size, (uint16_t) (pitch_range / 2)); i++)
+				target_relative_complexities[i] = ((uint32_t) i << 12) + (1 << 11);
+			for(uint16_t i = std::min(16, pitch_range / 2); i < std::max(pitch_range - 16, pitch_range / 2); i++)
+				target_relative_complexities[i] = 1 << 16;
+			for(uint16_t i = std::max(pitch_range - 16, pitch_range / 2); i < pitch_range; i++)
+				target_relative_complexities[i] = (((uint32_t) pitch_range - i) << 12) - (1 << 11);
 
-	uint8_t octave_relative = (pitch_d >= 0) ? (pitch_d % 12) : (pitch_d % 12 + 12);
-	int16_t octaves = (pitch_d - octave_relative) / 12;
-	return (OCTAVE_LOCAL_NONTWO[octave_relative] + (2 * abs(octaves + OCTAVE_LOCAL_TWOES[octave_relative]))) * 0x8'00; // Scale so that the maximum is about 0x1'00'00
-}
+			// Scale the target relative complexities so that they sum up to 2^32
+			{
+				uint64_t target_complexity_sum = (pitch_range >= 32) ? ((uint64_t) pitch_range * 0x1'00'00 - (0x1'00'00 * 16)) : ((uint64_t) pitch_range * 0x1'00'00 - ((pitch_range & 1) ? ((pitch_range-1) * (pitch_range+1) * 0x4'00) : (pitch_range * pitch_range * 0x4'00)));
+				/*uint64_t target_complexity_sum = 0;
+				for(uint16_t i = 0; i < pitch_range; i++)
+					target_complexity_sum += target_relative_complexities[i];*/
 
-uint32_t relation_dissonance(int16_t pitch_d)
-{
-	return (uint32_t) (dissonances[pitch_d] * 0x1'00'00);
+				for(uint16_t i = 0; i < pitch_range; i++)
+					target_relative_complexities[i] = ((uint64_t) target_relative_complexities[i] << 32) / target_complexity_sum;
+			}
+		}
+
+
+		// Ensure weights are allocated and initialized
+		bool weights_allocated = true;
+		if(!weights) {
+			weights_allocated = false;
+			weights = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
+		}
+		if((!weights_allocated) || (!custom_initial_weights)) {
+			for(uint16_t i = 0; i < pitch_range; i++)
+				weights[i] = (((uint64_t) roughly_gauss_0() + (3 << 28)) * target_relative_complexities[i]) >> 31;
+			uint64_t sum = 0;
+			for(uint16_t i = 0; i < pitch_range; i++)
+				sum += weights[i];
+			uint64_t mul = ((((uint64_t) 1 << 63) / sum) << 1) + ((((uint64_t) 1 << 63) % sum >= (sum / 2)) ? 1 : 0); // Emulate the division of 2^64 by sum on 64-bit machines
+			for(uint16_t i = 0; i < pitch_range; i++)
+				weights[i] = (weights[i] * mul) >> 32;
+		}
+
+		uint32_t *weights2 = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
+
+
+		uint32_t iteration_i; // Keep the variable so that we know the number of iterations that actually occured
+		for(iteration_i = 0; iteration_i < iteration_limit; iteration_i++) {
+			memcpy(weights2, weights, pitch_range * sizeof(uint32_t));
+
+			// Improve harmony
+			for(uint16_t current_tone = 0; current_tone < pitch_range; current_tone++) {
+				uint64_t current_complexity = 0;
+				for(uint16_t tone2 = 0; tone2 < pitch_range; tone2++)
+					current_complexity += (((uint64_t) weights[current_tone] * weights[tone2]) >> 32) * complexity_dissonance((int16_t) current_tone - tone2);
+				current_complexity /= target_relative_complexities[current_tone];
+				current_complexity <<= 28;
+				uint64_t current_target_complexity = (uint64_t) target_relative_complexities[current_tone] * target_complexity;
+				if(current_complexity > current_target_complexity)
+					weights2[current_tone] -= (current_complexity - current_target_complexity) >> 20;
+			}
+
+			// Scale to sum up to 2^32
+			uint64_t sum = 0;
+			for(uint16_t i = 0; i < pitch_range; i++)
+				sum += weights2[i];
+			uint64_t mul = ((((uint64_t) 1 << 63) / sum) << 1) + ((((uint64_t) 1 << 63) % sum >= (sum / 2)) ? 1 : 0); // Emulate the division of 2^64 by `sum` on 64-bit machines
+			for(uint16_t i = 0; i < pitch_range; i++)
+				weights2[i] = (weights2[i] * mul) >> 32;
+
+			// Swap
+			uint32_t *tmp = weights;
+			weights = weights2;
+			weights2 = tmp;
+		}
+
+		std::cout << "Iteration count: " << iteration_i << '\n';
+		if(iteration_i & 1) {
+			uint32_t *tmp = weights;
+			weights = weights2;
+			weights2 = tmp;
+			memcpy(weights, weights2, pitch_range * sizeof(uint32_t));
+		}
+
+
+		if(!target_relative_complexities_defined)
+			free(target_relative_complexities);
+		free(weights2);
+
+
+		return weights;
+	}
 }
 
 
@@ -291,7 +390,7 @@ int main(int argc, char **argv)
 	}
 
 	//load_primes();
-	load_dissonances();
+	harmony::load_dissonances();
 
 	// Old instrument generator, MIDI is the way to go; generates a sampled version of an instrument, that is then pitch-shifted when add_tone is called.
 	uint16_t instrument_count = 1;
@@ -332,41 +431,8 @@ int main(int argc, char **argv)
 
 
 	// Harmony diffuse test
-	const uint16_t cutoff_size = 16; // NOTE: if you change this number from 16, the sum formula will not work.
-	uint32_t *target_relative_complexities = (uint32_t*) malloc(pitch_range * sizeof(uint32_t)); // Relative dissonances, they don't sum up to a constant yet
-	for(uint16_t i = 0; i < std::min(cutoff_size, (uint16_t) (pitch_range / 2)); i++)
-		target_relative_complexities[i] = ((uint32_t) i << 12) + (1 << 11);
-	for(uint16_t i = std::min(16, pitch_range / 2); i < std::max(pitch_range - 16, pitch_range / 2); i++)
-		target_relative_complexities[i] = 1 << 16;
-	for(uint16_t i = std::max(pitch_range - 16, pitch_range / 2); i < pitch_range; i++)
-		target_relative_complexities[i] = (((uint32_t) pitch_range - i) << 12) - (1 << 11);
+	uint32_t *weights = harmony::generate_harmony(pitch_range, 14'000, 10'000, NULL, NULL, false);
 
-	// Scale the target relative complexities so that they sum up to 2^32
-	{
-		uint64_t target_complexity_sum = (pitch_range >= 32) ? ((uint64_t) pitch_range * 0x1'00'00 - (0x1'00'00 * 16)) : ((uint64_t) pitch_range * 0x1'00'00 - ((pitch_range & 1) ? ((pitch_range-1) * (pitch_range+1) * 0x4'00) : (pitch_range * pitch_range * 0x4'00)));
-		/*uint64_t target_complexity_sum = 0;
-		for(uint16_t i = 0; i < pitch_range; i++)
-			target_complexity_sum += target_relative_complexities[i];*/
-
-		for(uint16_t i = 0; i < pitch_range; i++)
-			target_relative_complexities[i] = ((uint64_t) target_relative_complexities[i] << 32) / target_complexity_sum;
-	}
-
-	// Set the initial weights
-	uint32_t *weights = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
-	/*for(int i = 0; i < 48; i++)
-		weights[i] = (roughly_gauss_0() >> 15) + (3 << 14);*/
-	for(uint16_t i = 0; i < pitch_range; i++)
-		weights[i] = (((uint64_t) roughly_gauss_0() + (3 << 28)) * target_relative_complexities[i]) >> 31;
-	// Scale them to sum up to 2^32
-	uint64_t sum = 0;
-	for(uint16_t i = 0; i < pitch_range; i++)
-		sum += weights[i];
-	uint64_t mul = ((((uint64_t) 1 << 63) / sum) << 1) + ((((uint64_t) 1 << 63) % sum >= (sum / 2)) ? 1 : 0); // Emulate the division of 2^64 by sum on 64-bit machines
-	for(uint16_t i = 0; i < pitch_range; i++)
-		weights[i] = (weights[i] * mul) >> 32;
-
-	uint32_t *weights2 = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
 
 	for(uint16_t i = 0; i < pitch_range; i++) {
 		std::cout << i << '\t';
@@ -382,71 +448,6 @@ int main(int argc, char **argv)
 		std::cout << '\n';
 	}
 
-	int *skipped_counts = (int*) malloc(pitch_range * sizeof(int));
-	while(true) {
-		int count;
-		std::cin >> count;
-		if(count == 0)
-			break;
-		for(uint16_t i = 0; i < pitch_range; i++)
-			skipped_counts[i] = 0;
-		for(int it_i = 0; it_i < count; it_i++) {
-			for(uint16_t i = 0; i < pitch_range; i++)
-				weights2[i] = weights[i];
-
-			//const uint64_t target_complexity = 800000000000 * 64;
-			const uint64_t target_complexity = 800000000000 * 48;
-
-			// Improve harmony
-			for(uint16_t a = 0; a < pitch_range; a++) {
-				uint64_t current_complexity = 0;
-				for(uint16_t b = 0; b < pitch_range; b++)
-					current_complexity += (((uint64_t) weights[a] * weights[b]) >> 32) * relation_dissonance(a - b);
-				current_complexity /= target_relative_complexities[a];
-				current_complexity <<= 28;
-				uint64_t current_target_complexity = target_relative_complexities[a] * (target_complexity >> 32);
-				if(current_complexity > current_target_complexity)
-					weights2[a] -= (current_complexity - current_target_complexity) >> 20;
-				else
-					skipped_counts[a]++;
-			}
-
-			// Scale to sum up to 2^32
-			uint64_t sum = 0;
-			for(uint16_t i = 0; i < pitch_range; i++)
-				sum += weights2[i];
-			uint64_t mul = ((((uint64_t) 1 << 63) / sum) << 1) + ((((uint64_t) 1 << 63) % sum >= (sum / 2)) ? 1 : 0); // Emulate the division of 2^64 by sum on 64-bit machines
-			for(uint16_t i = 0; i < pitch_range; i++)
-				weights2[i] = (weights2[i] * mul) >> 32;
-
-			uint32_t *tmp = weights;
-			weights = weights2;
-			weights2 = tmp;
-		}
-		for(uint16_t i = 0; i < pitch_range; i++) {
-			std::cout << i << '\t' << skipped_counts[i] << '\t';
-			for(int index = 0; index < (weights[i] >> 22); index++) {
-				if(!(index & 0x3f))
-					std::cout << '|';
-				else if(!(index & 0xf))
-					std::cout << ' ';
-				else if(!(index & 3))
-					std::cout << '-';
-				std::cout << '#';
-			}
-			std::cout << '\n';
-		}
-		uint64_t complexity_total = 0;
-		for(uint16_t a = 0; a < pitch_range; a++)
-			for(uint16_t b = 0; b < pitch_range; b++)
-				complexity_total += (((uint64_t) weights[a] * weights[b]) >> 32) * relation_dissonance(a - b);
-		std::cout << "Complexity total: " << complexity_total << '\n';
-		uint64_t sum = 0;
-		for(int i = 0; i < 48; i++)
-			sum += weights[i];
-		std::cout << "Weight sum:   " << sum << '\n';
-		std::cout << "Expected sum: " << ((uint64_t) 1 << 32) << '\n';
-	}
 
 	WeightedTone *weighted_tones = (WeightedTone*) malloc(pitch_range * sizeof(WeightedTone));
 	for(uint16_t i = 0; i < pitch_range; i++)
@@ -512,7 +513,7 @@ int main(int argc, char **argv)
 	wav_file.close();
 
 	//unload_primes();
-	unload_dissonances();
+	harmony::unload_dissonances();
 
 	return 0;
 }
