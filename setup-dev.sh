@@ -6,6 +6,9 @@ run () {
 		mpv --loop sample.wav
 	fi
 }
+play () {
+	mpv --loop sample.wav
+}
 onlyrun () {
 	./main
 }
