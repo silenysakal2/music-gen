@@ -390,8 +390,8 @@ namespace harmony
 			uint16_t sqrt_a = (uint16_t) sqrt(source_a[i]);
 			uint16_t sqrt_b = (uint16_t) sqrt(source_b[i]);
 			if(sqrt_a && sqrt_b) {
-				target_a[i] += (((int64_t) link.target_relation - relation) * source_a[i] / sqrt_a * sqrt_b) >> 31;
-				target_b[i] += (((int64_t) link.target_relation - relation) * source_b[i] / sqrt_b * sqrt_a) >> 31;
+				target_a[i] -= (((int64_t) link.target_relation - relation) * source_a[i] / sqrt_b * sqrt_a) >> 28;
+				target_b[i] -= (((int64_t) link.target_relation - relation) * source_b[i] / sqrt_a * sqrt_b) >> 28;
 			}
 		}
 	}
@@ -431,6 +431,27 @@ namespace harmony
 
 			for(uint32_t i = 0; i < link_count; i++)
 				iterate_link(links[i], pitch_range, weights, weights2);
+
+			if(iteration_i % 100 == 0) {
+				for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
+					uint32_t *curr_weights = weights + ((uint32_t) harmony_i * pitch_range);
+					for(uint16_t i = 0; i < pitch_range; i++) {
+						std::cout << i << '\t';
+						for(int index = 0; index < (curr_weights[i] >> 22); index++) {
+							if(!(index & 0x3f))
+								std::cout << '|';
+							else if(!(index & 0xf))
+								std::cout << ' ';
+							else if(!(index & 3))
+								std::cout << '-';
+							std::cout << '#';
+						}
+						std::cout << '\n';
+					}
+					std::cout << "--------\n";
+				}
+				usleep(50'000);
+			}
 
 			// Scale to sum up to 2^32
 			for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
@@ -554,13 +575,13 @@ int main(int argc, char **argv)
 
 
 	// Harmony diffuse test
-	uint16_t harmony_count = 4;
-	harmony::Link links[4];
-	links[0] = {0, 1, 4'000'000'000};
-	links[1] = {1, 2, 4'000'000'000};
-	links[2] = {2, 3, 4'000'000'000};
-	links[3] = {3, 0, 4'000'000'000};
-	uint32_t *weights = harmony::generate_harmonies(harmony_count, pitch_range, 14'000, 10'000, 4, links, NULL, NULL, false);
+	int n = 10;
+	uint16_t harmony_count = n;
+	harmony::Link *links = (harmony::Link*) malloc((n+1) * sizeof(harmony::Link));
+	for(int i = 0; i < n; i++)
+		links[i] = {i, (i+1) % n, 4'100'000'000};
+	links[n] = {0, n / 2, 4'100'000'000};
+	uint32_t *weights = harmony::generate_harmonies(harmony_count, pitch_range, 13'000, 10'000, n+1, links, NULL, NULL, false);
 
 	uint32_t relation = 0;
 	for(uint16_t i = 0; i < pitch_range; i++)
