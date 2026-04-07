@@ -289,6 +289,16 @@ namespace harmony
 	}
 
 
+	uint32_t evaluate_complexity(uint16_t pitch_range, uint32_t *weights)
+	{
+		uint64_t complexity = 0;
+		for(uint16_t tone_a = 0; tone_a < pitch_range; tone_a++)
+			for(uint16_t tone_b = 0; tone_b < pitch_range; tone_b++)
+				complexity += (((uint64_t) weights[tone_a] * weights[tone_b]) >> 32) * complexity_dissonance((int16_t) tone_a - tone_b);
+		return complexity >> 16;
+	}
+
+
 	void improve_harmony(uint16_t pitch_range, uint32_t target_complexity, uint32_t *target_relative_complexities, uint32_t *source_weights, uint32_t *target_weights)
 	{
 		for(uint16_t current_tone = 0; current_tone < pitch_range; current_tone++) {
@@ -296,10 +306,9 @@ namespace harmony
 			for(uint16_t tone2 = 0; tone2 < pitch_range; tone2++)
 				current_complexity += (((uint64_t) source_weights[current_tone] * source_weights[tone2]) >> 32) * complexity_dissonance((int16_t) current_tone - tone2);
 			current_complexity /= target_relative_complexities[current_tone];
-			current_complexity <<= 28;
-			uint64_t current_target_complexity = (uint64_t) target_relative_complexities[current_tone] * target_complexity;
-			if(current_complexity > current_target_complexity)
-				target_weights[current_tone] -= (current_complexity - current_target_complexity) >> 20;
+			current_complexity <<= 17;
+			//if(current_complexity > target_complexity)
+			target_weights[current_tone] += ((int64_t) target_complexity - current_complexity) >> 8;
 		}
 	}
 
@@ -375,6 +384,15 @@ namespace harmony
 	};
 
 
+	uint32_t evaluate_relation(uint16_t pitch_range, uint32_t *weights_a, uint32_t *weights_b)
+	{
+		uint32_t relation = 0;
+		for(uint16_t i = 0; i < pitch_range; i++)
+			relation += (uint32_t) sqrt((uint64_t) weights_a[i] * weights_b[i]);
+		return relation;
+	}
+
+
 	void iterate_link(Link link, uint16_t pitch_range, uint32_t *source_weights, uint32_t *target_weights)
 	{
 		uint32_t *source_a = source_weights + ((uint32_t) link.a * pitch_range);
@@ -390,8 +408,8 @@ namespace harmony
 			uint16_t sqrt_a = (uint16_t) sqrt(source_a[i]);
 			uint16_t sqrt_b = (uint16_t) sqrt(source_b[i]);
 			if(sqrt_a && sqrt_b) {
-				target_a[i] -= (((int64_t) link.target_relation - relation) * source_a[i] / sqrt_b * sqrt_a) >> 28;
-				target_b[i] -= (((int64_t) link.target_relation - relation) * source_b[i] / sqrt_a * sqrt_b) >> 28;
+				target_a[i] += (((int64_t) link.target_relation - relation) * sqrt_a * sqrt_b) >> 36;
+				target_b[i] += (((int64_t) link.target_relation - relation) * sqrt_a * sqrt_b) >> 36;
 			}
 		}
 	}
@@ -432,7 +450,7 @@ namespace harmony
 			for(uint32_t i = 0; i < link_count; i++)
 				iterate_link(links[i], pitch_range, weights, weights2);
 
-			if(iteration_i % 100 == 0) {
+			if(iteration_i % 512 == 0) {
 				for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
 					uint32_t *curr_weights = weights + ((uint32_t) harmony_i * pitch_range);
 					for(uint16_t i = 0; i < pitch_range; i++) {
@@ -575,18 +593,13 @@ int main(int argc, char **argv)
 
 
 	// Harmony diffuse test
-	int n = 10;
+	int n = 6;
 	uint16_t harmony_count = n;
 	harmony::Link *links = (harmony::Link*) malloc((n+1) * sizeof(harmony::Link));
 	for(int i = 0; i < n; i++)
-		links[i] = {i, (i+1) % n, 4'100'000'000};
-	links[n] = {0, n / 2, 4'100'000'000};
-	uint32_t *weights = harmony::generate_harmonies(harmony_count, pitch_range, 13'000, 10'000, n+1, links, NULL, NULL, false);
-
-	uint32_t relation = 0;
-	for(uint16_t i = 0; i < pitch_range; i++)
-		relation += (uint32_t) sqrt((uint64_t) weights[i] * weights[i]);
-	std::cout << "Relation: " << relation << std::endl;
+		links[i] = {(uint16_t) i, (uint16_t) ((i+1) % n), 3'900'000'000};
+	links[n] = {0, (uint16_t) (n / 2), 3'000'000'000};
+	uint32_t *weights = harmony::generate_harmonies(harmony_count, pitch_range, 500'000'000, 50'000, 0, links, NULL, NULL, false);
 
 
 	for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
@@ -606,6 +619,15 @@ int main(int argc, char **argv)
 		}
 		std::cout << "--------\n";
 	}
+
+
+	std::cout << "----Relations----\n";
+	for(uint16_t i = 0; i < n+1; i++)
+		std::cout << links[i].a << '\t' << links[i].b << '\t' << harmony::evaluate_relation(pitch_range, weights + ((uint32_t) pitch_range * links[i].a), weights + ((uint32_t) pitch_range * links[i].b)) << '\n';
+
+	std::cout << "----Complexities----\n";
+	for(uint16_t i = 0; i < harmony_count; i++)
+		std::cout << i << '\t' << harmony::evaluate_complexity(pitch_range, weights + ((uint32_t) pitch_range * i)) << '\n';
 
 
 	WeightedTone *weighted_tones = (WeightedTone*) malloc((uint32_t) pitch_range * harmony_count * sizeof(WeightedTone));
