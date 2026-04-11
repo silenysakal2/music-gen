@@ -50,115 +50,117 @@ uint32_t roughly_gauss_0() // Peak of the distribution at 0. Standard deviation:
 
 
 
-// Rhythmic structure generation
-// TODO: add parallel trees
-struct StructureGroup // Meant to have a bunch of these in an array; that's why it has a fixed length, and indices instead of pointers
-{
-	uint16_t parent;
-	uint8_t subgroup_count;
-	uint8_t level;
-	uint16_t end;
-};
+namespace structure {
+	// Rhythmic structure generation
+	// TODO: add parallel trees
+	struct Group // Meant to have a bunch of these in an array; that's why it has a fixed length, and indices instead of pointers
+	{
+		uint16_t parent;
+		uint8_t subgroup_count;
+		uint8_t level;
+		uint16_t end;
+	};
 
-struct StructureLevel
-{
-	uint16_t group; // An index of a StructureGroup
-	uint16_t *previous_groups; // UINT16_MAX for none
-	// Is indexed by the level along which it is the previous -- that means, for example, for level 2, two starting elements are actually unused (in most cases, they belong to the lower groups).
-	uint8_t subgroup_count;
-	uint8_t subgroup_i;
-	uint32_t ref_weight;
-	//uint32_t consistency_effect; // How much probability it has to change the number of subgroups in a lower level for it to match the corresponding group of that level
-	uint32_t changiness; // How much it changes the values of the less-significant levels + how much probability there is to make things different when going to the next group of this level
-};
+	struct Level
+	{
+		uint16_t group; // An index of a Group
+		uint16_t *previous_groups; // UINT16_MAX for none
+		// Is indexed by the level along which it is the previous -- that means, for example, for level 2, two starting elements are actually unused (in most cases, they belong to the lower groups).
+		uint8_t subgroup_count;
+		uint8_t subgroup_i;
+		uint32_t ref_weight;
+		//uint32_t consistency_effect; // How much probability it has to change the number of subgroups in a lower level for it to match the corresponding group of that level
+		uint32_t changiness; // How much it changes the values of the less-significant levels + how much probability there is to make things different when going to the next group of this level
+	};
 
 
-StructureGroup *structure_forwardTree(uint32_t structure_complexity, uint8_t tree_depth, uint16_t *structure_size)
-{
-	std::vector<StructureGroup> structure;
-	structure.resize(tree_depth);
-	StructureLevel *structure_stack = (StructureLevel*) malloc((tree_depth + 1) * sizeof(StructureLevel)); // Fortran-ordered; eg. the first element is of the least significant level; the one that changes the most often. Also, it's one deeper for an easier stop condition.
-	uint16_t *previous_groups = (uint16_t*) malloc((uint16_t) tree_depth * (tree_depth+1) / 2 * sizeof(uint16_t));
-	for(uint16_t i = 0; i < ((uint16_t) tree_depth * (tree_depth+1) / 2); i++)
-		previous_groups[i] = UINT16_MAX;
-	uint16_t *curr_prev_groups = previous_groups;
-	for(uint8_t i = 0; i < tree_depth; i++) {
-		uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
-		structure[tree_depth - i - 1].parent = tree_depth - i - 2; // Will be UINT16_MAX for root
-		structure[tree_depth - i - 1].subgroup_count = subgroup_count;
-		structure[tree_depth - i - 1].level = i;
-		//                    group                           previous_group    subgroup_count  subgroup_i ref_weight          changiness
-		structure_stack[i] = {(uint8_t) (tree_depth - i - 1), curr_prev_groups, subgroup_count, 0,         ~roughly_gauss_0(), u32_rand() >> (32 - i)};
-		curr_prev_groups += tree_depth - i - 1;
-	}
-        //                             group       previous_group    subgroup_count subgroup_i ref_weight changiness
-	structure_stack[tree_depth] = {UINT16_MAX, curr_prev_groups, 2,             0,         0,         0}; // Why two subgroups? So that it doesn't go into the higher level when incremented and can act as a stop condition.
-	uint16_t structure_total_i = tree_depth;
-
-	while(!structure_stack[tree_depth].subgroup_i) {
-		uint8_t increment_level;
-		for(increment_level = 0; structure_stack[increment_level].subgroup_i == structure_stack[increment_level].subgroup_count-1; increment_level++);
-		structure_stack[increment_level].subgroup_i++;
-
-		if(increment_level && (increment_level != tree_depth)) { // If increment_level was 0, that means no one is gonna have a follower. If it was the tree depth -- well that's used for the stop condition.
-			increment_level--;
-			StructureLevel& level = structure_stack[increment_level];
-			uint16_t this_branch_end = structure_total_i;
-			structure[level.group].end = this_branch_end;
-
-			level.previous_groups[increment_level] = level.group;
-			for(uint8_t i = increment_level+1; i < tree_depth; i++)
-				if(level.previous_groups[i] != UINT16_MAX) {
-					uint16_t follow_i = structure[level.previous_groups[i]].end;
-					level.previous_groups[i] = (structure[follow_i].level == increment_level) ? follow_i : UINT16_MAX;
-				}
-
+	Group *forward_tree(uint32_t structure_complexity, uint8_t tree_depth, uint16_t *structure_size)
+	{
+		std::vector<Group> structure;
+		structure.resize(tree_depth);
+		Level *structure_stack = (Level*) malloc((tree_depth + 1) * sizeof(Level)); // Fortran-ordered; eg. the first element is of the least significant level; the one that changes the most often. Also, it's one deeper for an easier stop condition.
+		uint16_t *previous_groups = (uint16_t*) malloc((uint16_t) tree_depth * (tree_depth+1) / 2 * sizeof(uint16_t));
+		for(uint16_t i = 0; i < ((uint16_t) tree_depth * (tree_depth+1) / 2); i++)
+			previous_groups[i] = UINT16_MAX;
+		uint16_t *curr_prev_groups = previous_groups;
+		for(uint8_t i = 0; i < tree_depth; i++) {
 			uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
-			for(uint8_t i = tree_depth-1; (i >= increment_level) && (i != UINT8_MAX); i--)
-				if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
-					subgroup_count = structure[level.previous_groups[i]].subgroup_count;
+			structure[tree_depth - i - 1].parent = tree_depth - i - 2; // Will be UINT16_MAX for root
+			structure[tree_depth - i - 1].subgroup_count = subgroup_count;
+			structure[tree_depth - i - 1].level = i;
+			//                    group                           previous_group    subgroup_count  subgroup_i ref_weight                 changiness
+			structure_stack[i] = {(uint8_t) (tree_depth - i - 1), curr_prev_groups, subgroup_count, 0,         ~(roughly_gauss_0() >> 1), u32_rand() >> (32 - i)};
+			curr_prev_groups += tree_depth - i - 1;
+		}
+		//                             group       previous_group    subgroup_count subgroup_i ref_weight changiness
+		structure_stack[tree_depth] = {UINT16_MAX, curr_prev_groups, 2,             0,         0,         0}; // Why two subgroups? So that it doesn't go into the higher level when incremented and can act as a stop condition.
+		uint16_t structure_total_i = tree_depth;
 
-			structure.push_back((StructureGroup) {structure_stack[increment_level+1].group, subgroup_count, increment_level, 0});
-			level.group = structure_total_i++;
-			level.subgroup_count = subgroup_count;
-			level.subgroup_i = 0;
+		while(!structure_stack[tree_depth].subgroup_i) {
+			uint8_t increment_level;
+			for(increment_level = 0; structure_stack[increment_level].subgroup_i == structure_stack[increment_level].subgroup_count-1; increment_level++);
+			structure_stack[increment_level].subgroup_i++;
 
-			for(uint8_t level_i = increment_level-1; level_i != UINT8_MAX; level_i--) {
-				StructureLevel& level = structure_stack[level_i];
-				structure[structure_stack[level_i].group].end = this_branch_end;
+			if(increment_level && (increment_level != tree_depth)) { // If increment_level was 0, that means no one is gonna have a follower. If it was the tree depth -- well that's used for the stop condition.
+				increment_level--;
+				Level& level = structure_stack[increment_level];
+				uint16_t this_branch_end = structure_total_i;
+				structure[level.group].end = this_branch_end;
 
-				for(uint8_t i = level_i; i < increment_level; i++)
-					level.previous_groups[i] = UINT16_MAX;
-				for(uint8_t i = increment_level; i < tree_depth; i++) {
-					uint16_t higher_up = structure_stack[level_i+1].previous_groups[i];
-					level.previous_groups[i] = (higher_up == UINT16_MAX) ? UINT16_MAX : (higher_up + 1);
-				}
+				level.previous_groups[increment_level] = level.group;
+				for(uint8_t i = increment_level+1; i < tree_depth; i++)
+					if(level.previous_groups[i] != UINT16_MAX) {
+						uint16_t follow_i = structure[level.previous_groups[i]].end;
+						level.previous_groups[i] = (structure[follow_i].level == increment_level) ? follow_i : UINT16_MAX;
+					}
 
 				uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
-				for(int i = tree_depth-1; i >= level_i; i--)
+				for(uint8_t i = tree_depth-1; (i >= increment_level) && (i != UINT8_MAX); i--)
 					if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
 						subgroup_count = structure[level.previous_groups[i]].subgroup_count;
 
-				structure.push_back((StructureGroup) {structure_stack[level_i+1].group, subgroup_count, level_i});
+				structure.push_back((Group) {structure_stack[increment_level+1].group, subgroup_count, increment_level, 0});
 				level.group = structure_total_i++;
 				level.subgroup_count = subgroup_count;
 				level.subgroup_i = 0;
 
+				for(uint8_t level_i = increment_level-1; level_i != UINT8_MAX; level_i--) {
+					Level& level = structure_stack[level_i];
+					structure[structure_stack[level_i].group].end = this_branch_end;
+
+					for(uint8_t i = level_i; i < increment_level; i++)
+						level.previous_groups[i] = UINT16_MAX;
+					for(uint8_t i = increment_level; i < tree_depth; i++) {
+						uint16_t higher_up = structure_stack[level_i+1].previous_groups[i];
+						level.previous_groups[i] = (higher_up == UINT16_MAX) ? UINT16_MAX : (higher_up + 1);
+					}
+
+					uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
+					for(int i = tree_depth-1; i >= level_i; i--)
+						if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
+							subgroup_count = structure[level.previous_groups[i]].subgroup_count;
+
+					structure.push_back((Group) {structure_stack[level_i+1].group, subgroup_count, level_i});
+					level.group = structure_total_i++;
+					level.subgroup_count = subgroup_count;
+					level.subgroup_i = 0;
+
+				}
 			}
+
+			else
+				for(uint8_t i = 0; i < tree_depth; i++)
+					structure[structure_stack[i].group].end = structure_total_i;
 		}
 
-		else
-			for(uint8_t i = 0; i < tree_depth; i++)
-				structure[structure_stack[i].group].end = structure_total_i;
+		free(previous_groups);
+
+		*structure_size = structure.size();
+		Group *output = (Group*) malloc(structure.size() * sizeof(Group));
+		memcpy(output, structure.data(), structure.size() * sizeof(Group));
+
+		return output;
 	}
-
-	free(previous_groups);
-
-	*structure_size = structure.size();
-	StructureGroup *output = (StructureGroup*) malloc(structure.size() * sizeof(StructureGroup));
-	memcpy(output, structure.data(), structure.size() * sizeof(StructureGroup));
-
-	return output;
 }
 
 
@@ -617,7 +619,7 @@ int main(int argc, char **argv)
 	std::cout << "Enter structure tree depth: ";
 	std::cin >> structure_tree_depth;
 	uint16_t structure_size;
-	StructureGroup *structure = structure_forwardTree(0, structure_tree_depth, &structure_size);
+	structure::Group *structure = structure::forward_tree(0, structure_tree_depth, &structure_size);
 	int level = structure_tree_depth;
 	for(int i = 0; i < structure_size; i++) {
 		for(; level > (structure[i].level+1); level--)
