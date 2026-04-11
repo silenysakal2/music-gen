@@ -87,8 +87,8 @@ StructureGroup *structure_forwardTree(uint32_t structure_complexity, uint8_t tre
 		structure[tree_depth - i - 1].parent = tree_depth - i - 2; // Will be UINT16_MAX for root
 		structure[tree_depth - i - 1].subgroup_count = subgroup_count;
 		structure[tree_depth - i - 1].level = i;
-		//                    group                           previous_group    subgroup_count  subgroup_i ref_weight       changiness
-		structure_stack[i] = {(uint8_t) (tree_depth - i - 1), curr_prev_groups, subgroup_count, 0,         u32_rand() >> i, u32_rand() >> (32 - i)};
+		//                    group                           previous_group    subgroup_count  subgroup_i ref_weight          changiness
+		structure_stack[i] = {(uint8_t) (tree_depth - i - 1), curr_prev_groups, subgroup_count, 0,         ~roughly_gauss_0(), u32_rand() >> (32 - i)};
 		curr_prev_groups += tree_depth - i - 1;
 	}
         //                             group       previous_group    subgroup_count subgroup_i ref_weight changiness
