@@ -11,7 +11,7 @@
 #include <algorithm>
 #include <unistd.h>
 
-#define SAMPLERATE 0x1'00'00 // Sample rate of the output WAV file
+#define SAMPLERATE 44'100 // Sample rate of the output WAV file
 #define BASE_TONE 440.0 // Tuning
 #define TIME_UNIT 20160 // Number of samples per beat; should be well divisible
 // 20160 = 2^6 * 3^2 * 5 * 7
@@ -461,7 +461,7 @@ namespace harmony
 
 
 
-	uint32_t *generate_harmonies(uint16_t harmony_count, uint16_t pitch_range, uint32_t target_complexity, uint32_t iteration_limit, uint32_t link_count, Link *links, uint32_t *target_relative_complexities = NULL, uint32_t *weights = NULL, bool custom_initial_weights = false)
+	uint32_t *generate_harmonies(uint16_t harmony_count, uint16_t pitch_range, uint32_t target_complexity, uint32_t iteration_limit, uint32_t link_count, Link *links, uint32_t *target_relative_complexities = NULL, uint32_t *weights = NULL, bool custom_initial_weights = false, bool print = true)
 	{
 		// Ensure target relative complexities are defined
 		bool target_relative_complexities_defined = true;
@@ -495,7 +495,7 @@ namespace harmony
 			for(uint32_t i = 0; i < link_count; i++)
 				iterate_link(links[i], pitch_range, weights, weights2);
 
-			if(iteration_i % 512 == 0) {
+			if(print && (iteration_i % 512 == 0)) {
 				for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
 					uint32_t *curr_weights = weights + ((uint32_t) harmony_i * pitch_range);
 					for(uint16_t i = 0; i < pitch_range; i++) {
@@ -513,7 +513,6 @@ namespace harmony
 					}
 					std::cout << "--------\n";
 				}
-				usleep(50'000);
 			}
 
 			// Scale to sum up to 2^32
@@ -533,8 +532,7 @@ namespace harmony
 			weights2 = tmp;
 		}
 
-		std::cout << "Iteration count: " << iteration_i << '\n';
-		if(iteration_i & 1) {
+		if(iteration_i & 1) { // Swap one last time
 			uint32_t *tmp = weights;
 			weights = weights2;
 			weights2 = tmp;
@@ -542,12 +540,8 @@ namespace harmony
 		}
 
 
-		std::cout << "JBUGJH" << std::endl;
-
-
 		if(!target_relative_complexities_defined)
 			free(target_relative_complexities);
-		std::cout << "HRGRGTH" << std::endl;
 		free(weights2);
 
 
