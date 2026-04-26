@@ -50,256 +50,6 @@ uint32_t roughly_gauss_0() // Peak of the distribution at 0. Standard deviation:
 
 
 
-
-namespace structure
-{
-	// Rhythmic structure generation
-	// TODO: add parallel trees
-	struct Group // Meant to have a bunch of these in an array; that's why it has a fixed length, and indices instead of pointers
-	{
-		uint16_t parent;
-		uint8_t subgroup_count;
-		uint8_t level;
-		uint16_t end;
-	};
-
-	struct FwTreeLevel
-	{
-		uint16_t group; // An index of a Group
-		uint16_t *previous_groups; // UINT16_MAX for none
-		// Is indexed by the level along which it is the previous -- that means, for example, for level 2, two starting elements are actually unused (in most cases, they belong to the lower groups).
-		uint8_t subgroup_count;
-		uint8_t subgroup_i;
-		uint32_t ref_weight;
-		//uint32_t consistency_effect; // How much probability it has to change the number of subgroups in a lower level for it to match the corresponding group of that level
-		uint32_t changiness; // How much it changes the values of the less-significant levels + how much probability there is to make things different when going to the next group of this level
-	};
-
-
-	Group *forward_tree(uint32_t structure_complexity, uint8_t tree_depth, uint16_t *structure_size)
-	{
-		std::vector<Group> structure;
-		structure.resize(tree_depth);
-		FwTreeLevel *structure_stack = (FwTreeLevel*) malloc((tree_depth + 1) * sizeof(FwTreeLevel)); // Fortran-ordered; eg. the first element is of the least significant level; the one that changes the most often. Also, it's one deeper for an easier stop condition.
-		uint16_t *previous_groups = (uint16_t*) malloc((uint16_t) tree_depth * (tree_depth+1) / 2 * sizeof(uint16_t));
-		for(uint16_t i = 0; i < ((uint16_t) tree_depth * (tree_depth+1) / 2); i++)
-			previous_groups[i] = UINT16_MAX;
-		uint16_t *curr_prev_groups = previous_groups;
-		for(uint8_t i = 0; i < tree_depth; i++) {
-			uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
-			structure[tree_depth - i - 1].parent = tree_depth - i - 2; // Will be UINT16_MAX for root
-			structure[tree_depth - i - 1].subgroup_count = subgroup_count;
-			structure[tree_depth - i - 1].level = i;
-			//                    group                           previous_group    subgroup_count  subgroup_i ref_weight                 changiness
-			structure_stack[i] = {(uint8_t) (tree_depth - i - 1), curr_prev_groups, subgroup_count, 0,         ~(roughly_gauss_0() >> 1), u32_rand() >> (32 - i)};
-			curr_prev_groups += tree_depth - i - 1;
-		}
-		//                             group       previous_group    subgroup_count subgroup_i ref_weight changiness
-		structure_stack[tree_depth] = {UINT16_MAX, curr_prev_groups, 2,             0,         0,         0}; // Why two subgroups? So that it doesn't go into the higher level when incremented and can act as a stop condition.
-		uint16_t structure_total_i = tree_depth;
-
-		while(!structure_stack[tree_depth].subgroup_i) {
-			uint8_t increment_level;
-			for(increment_level = 0; structure_stack[increment_level].subgroup_i == structure_stack[increment_level].subgroup_count-1; increment_level++);
-			structure_stack[increment_level].subgroup_i++;
-
-			if(increment_level && (increment_level != tree_depth)) { // If increment_level was 0, that means no one is gonna have a follower. If it was the tree depth -- well that's used for the stop condition.
-				increment_level--;
-				FwTreeLevel& level = structure_stack[increment_level];
-				uint16_t this_branch_end = structure_total_i;
-				structure[level.group].end = this_branch_end;
-
-				level.previous_groups[increment_level] = level.group;
-				for(uint8_t i = increment_level+1; i < tree_depth; i++)
-					if(level.previous_groups[i] != UINT16_MAX) {
-						uint16_t follow_i = structure[level.previous_groups[i]].end;
-						level.previous_groups[i] = (structure[follow_i].level == increment_level) ? follow_i : UINT16_MAX;
-					}
-
-				uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
-				for(uint8_t i = tree_depth-1; (i >= increment_level) && (i != UINT8_MAX); i--)
-					if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
-						subgroup_count = structure[level.previous_groups[i]].subgroup_count;
-
-				structure.push_back((Group) {structure_stack[increment_level+1].group, subgroup_count, increment_level, 0});
-				level.group = structure_total_i++;
-				level.subgroup_count = subgroup_count;
-				level.subgroup_i = 0;
-
-				for(uint8_t level_i = increment_level-1; level_i != UINT8_MAX; level_i--) {
-					FwTreeLevel& level = structure_stack[level_i];
-					structure[structure_stack[level_i].group].end = this_branch_end;
-
-					for(uint8_t i = level_i; i < increment_level; i++)
-						level.previous_groups[i] = UINT16_MAX;
-					for(uint8_t i = increment_level; i < tree_depth; i++) {
-						uint16_t higher_up = structure_stack[level_i+1].previous_groups[i];
-						level.previous_groups[i] = (higher_up == UINT16_MAX) ? UINT16_MAX : (higher_up + 1);
-					}
-
-					uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
-					for(int i = tree_depth-1; i >= level_i; i--)
-						if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
-							subgroup_count = structure[level.previous_groups[i]].subgroup_count;
-
-					structure.push_back((Group) {structure_stack[level_i+1].group, subgroup_count, level_i});
-					level.group = structure_total_i++;
-					level.subgroup_count = subgroup_count;
-					level.subgroup_i = 0;
-
-				}
-			}
-
-			else
-				for(uint8_t i = 0; i < tree_depth; i++)
-					structure[structure_stack[i].group].end = structure_total_i;
-		}
-
-		free(previous_groups);
-
-		*structure_size = structure.size();
-		Group *output = (Group*) malloc(structure.size() * sizeof(Group));
-		memcpy(output, structure.data(), structure.size() * sizeof(Group));
-
-		return output;
-	}
-
-	using harmony::Link;
-
-	Link *setup_harmony(uint16_t structure_size, uint8_t tree_depth, Group *structure, uint32_t min_relation, uint32_t max_relation, uint16_t *harmony_count, uint32_t *link_count)
-	{
-		std::vector<Link> prev_links; // Propagate the links through levels
-		std::vector<Link> next_links;
-		// The links, at this point, will contain group indices instead of harmony indices -- that'll be changed later
-
-		for(uint8_t level = tree_depth; level > 0; level--) { // Do level 0 separately
-			// level = 1 means we are dealing with links in between neighboring level-0 within the same level-1 group
-			// First, propagate the links from prev_links
-			for(const Link& prev : prev_links) {
-				uint16_t a = prev.a + 1; // Add 1 to move to the lower level
-				uint16_t b = prev.b + 1;
-				for(uint8_t i = 0; i < std::min(structure[prev.a].subgroup_count, structure[prev.b].subgroup_count); i++) {
-					next_links.push_back((Link) {a, b, prev.target_relation});
-					a = structure[a].end;
-					b = strucutre[b].end;
-				}
-			}
-
-			// Next, add new links for our level
-			for(uint16_t group_i = 0; group_i < structure_size; group_i++) {
-				Group group = structure[group_i];
-				if(group.level == level) {
-					if(group.subgroup_count > 1) {
-						uint16_t sub = group_i + 1;
-						for(uint16_t sub2 = structure[group_i + 1]; sub2 < group.end; sub2 = structure[sub].end) {
-							next_links.push_back(sub, sub2, level);
-							sub = sub2;
-						}
-					}
-					group_i = group.end; // Optimization, would have ran the same without it
-				}
-			}
-
-			std::swap(prev_links, next_links);
-			next_links.clear();
-		}
-
-		// Now do the relations in between beats
-		uint16_t *group_harmonies = (uint16_t*) malloc(structure_size * sizeof(uint16_t)); // Only initialized on level-0 group positions
-		// From now on, the "a" and "b" of the lins will actually refer to harmonies, not groups. The above array will be used to map that.
-		uint16_t harmony_i = 0;
-		// Start with level-0 links while filling in the group_harmonies lookup table
-		for(uint16_t group_i = 0; group_i < structure_size; group_i++)
-			if(structure[group_i].level == 0) {
-				for(uint8_t i = 0; i < structure[group_i].subgroup_count-1; i++)
-					next_links.push_back((Link) {harmony_i + i, harmony_i + i + 1, 0});
-				group_harmonies[group_i] = harmony_i;
-				harmony_i += structure[group_i].subgroup_count;
-			}
-		// Propagate the links for the final time
-		for(const Link& prev : prev_links)
-			for(uint8_t i = 0; i < std::min(structure[prev.a].subgroup_count, structure[prev.b].subgroup_count); i++)
-				next_links.push_back((Link) {group_harmonies[prev.a] + i, group_harmonies[prev.b] + i, prev.target_relation});
-		free(group_harmonies);
-
-		*link_count = next_links.size();
-		*harmony_count = harmony_i;
-		Link *output = (Link*) malloc(next_links.size() * sizeof(Link));
-		memcpy(output, next_links.data(), next_links.size() * sizeof(Link));
-
-		return output;
-	}
-}
-
-
-
-// Sound file stuff
-struct WavHeader
-{
-	char RIFF[4];
-	uint32_t file_size; // Full size since WAVE (inclusive)
-	char WAVE[4];
-	char FMT[4];
-	uint32_t format_size; // Bytes for the format chunk
-	uint16_t format;
-	uint16_t channels;
-	uint32_t samplerate;
-	uint32_t byterate;
-	uint16_t block_align;
-	uint16_t sample_size;
-	char DATA[4];
-	uint32_t data_size;
-
-	WavHeader(uint16_t time_units, uint16_t sample_size = 2)
-	{
-		memcpy(this->RIFF, "RIFF", 4); // Memcpy a string literal to avoid the 0 at the end of cstring
-		this->file_size = time_units * TIME_UNIT * sample_size + 36;
-		memcpy(this->WAVE, "WAVE", 4);
-		memcpy(this->FMT, "fmt ", 4);
-		this->format_size = 16;
-		this->format = 1; // PCM
-		this->channels = 1;
-		this->samplerate = SAMPLERATE;
-		this->byterate = sample_size * SAMPLERATE;
-		this->block_align = sample_size;
-		this->sample_size = sample_size * 8;
-		memcpy(this->DATA, "data", 4);
-		this->data_size = time_units * TIME_UNIT * sample_size;
-	}
-};
-
-void add_tone(int16_t pitch, uint32_t start, uint32_t end, uint16_t volume, uint16_t instrument, int16_t *instruments, int16_t *target)
-{
-	const uint16_t SAMPLES_PER_PERIOD = (uint16_t) (SAMPLERATE / BASE_TONE / pow(2, pitch / 12.));
-	uint32_t i = start;
-	for(; i < start + (volume >> 8); i++) // Yes, these *do* break when (volume / 128) > (end - start), but it isn't *that* fatal
-		target[i] += (((int32_t) instruments[instrument * 1024 + ((i % SAMPLES_PER_PERIOD) * 1024 / SAMPLES_PER_PERIOD)]) * (i - start)) >> 8;
-	for(; i < end - (volume >> 8); i++)
-		target[i] += (((int32_t) instruments[instrument * 1024 + ((i % SAMPLES_PER_PERIOD) * 1024 / SAMPLES_PER_PERIOD)]) * volume) >> 16;
-	for(; i < end; i++)
-		target[i] += (((int32_t) instruments[instrument * 1024 + ((i % SAMPLES_PER_PERIOD) * 1024 / SAMPLES_PER_PERIOD)]) * (end - i)) >> 8;
-}
-
-
-
-// Prime numbers if anybody cares
-uint32_t *primes;
-void load_primes()
-{
-	std::ifstream primes_file("primes16777216_uint32.bin", std::ios::binary | std::ios::ate);
-	size_t file_size = primes_file.tellg();
-	primes = (uint32_t*) malloc(file_size);
-	primes_file.seekg(0, std::ios::beg);
-	primes_file.read((char*) primes, file_size);
-	primes_file.close();
-}
-void unload_primes()
-{
-	free(primes);
-}
-
-
-
 namespace harmony
 {
 	// Dissonances
@@ -615,6 +365,255 @@ namespace harmony
 
 		return weights;
 	}
+}
+
+
+
+namespace structure
+{
+	// Rhythmic structure generation
+	// TODO: add parallel trees
+	struct Group // Meant to have a bunch of these in an array; that's why it has a fixed length, and indices instead of pointers
+	{
+		uint16_t parent;
+		uint8_t subgroup_count;
+		uint8_t level;
+		uint16_t end;
+	};
+
+	struct FwTreeLevel
+	{
+		uint16_t group; // An index of a Group
+		uint16_t *previous_groups; // UINT16_MAX for none
+		// Is indexed by the level along which it is the previous -- that means, for example, for level 2, two starting elements are actually unused (in most cases, they belong to the lower groups).
+		uint8_t subgroup_count;
+		uint8_t subgroup_i;
+		uint32_t ref_weight;
+		//uint32_t consistency_effect; // How much probability it has to change the number of subgroups in a lower level for it to match the corresponding group of that level
+		uint32_t changiness; // How much it changes the values of the less-significant levels + how much probability there is to make things different when going to the next group of this level
+	};
+
+
+	Group *forward_tree(uint32_t structure_complexity, uint8_t tree_depth, uint16_t *structure_size)
+	{
+		std::vector<Group> structure;
+		structure.resize(tree_depth);
+		FwTreeLevel *structure_stack = (FwTreeLevel*) malloc((tree_depth + 1) * sizeof(FwTreeLevel)); // Fortran-ordered; eg. the first element is of the least significant level; the one that changes the most often. Also, it's one deeper for an easier stop condition.
+		uint16_t *previous_groups = (uint16_t*) malloc((uint16_t) tree_depth * (tree_depth+1) / 2 * sizeof(uint16_t));
+		for(uint16_t i = 0; i < ((uint16_t) tree_depth * (tree_depth+1) / 2); i++)
+			previous_groups[i] = UINT16_MAX;
+		uint16_t *curr_prev_groups = previous_groups;
+		for(uint8_t i = 0; i < tree_depth; i++) {
+			uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
+			structure[tree_depth - i - 1].parent = tree_depth - i - 2; // Will be UINT16_MAX for root
+			structure[tree_depth - i - 1].subgroup_count = subgroup_count;
+			structure[tree_depth - i - 1].level = i;
+			//                    group                           previous_group    subgroup_count  subgroup_i ref_weight                 changiness
+			structure_stack[i] = {(uint8_t) (tree_depth - i - 1), curr_prev_groups, subgroup_count, 0,         ~(roughly_gauss_0() >> 1), u32_rand() >> (32 - i)};
+			curr_prev_groups += tree_depth - i - 1;
+		}
+		//                             group       previous_group    subgroup_count subgroup_i ref_weight changiness
+		structure_stack[tree_depth] = {UINT16_MAX, curr_prev_groups, 2,             0,         0,         0}; // Why two subgroups? So that it doesn't go into the higher level when incremented and can act as a stop condition.
+		uint16_t structure_total_i = tree_depth;
+
+		while(!structure_stack[tree_depth].subgroup_i) {
+			uint8_t increment_level;
+			for(increment_level = 0; structure_stack[increment_level].subgroup_i == structure_stack[increment_level].subgroup_count-1; increment_level++);
+			structure_stack[increment_level].subgroup_i++;
+
+			if(increment_level && (increment_level != tree_depth)) { // If increment_level was 0, that means no one is gonna have a follower. If it was the tree depth -- well that's used for the stop condition.
+				increment_level--;
+				FwTreeLevel& level = structure_stack[increment_level];
+				uint16_t this_branch_end = structure_total_i;
+				structure[level.group].end = this_branch_end;
+
+				level.previous_groups[increment_level] = level.group;
+				for(uint8_t i = increment_level+1; i < tree_depth; i++)
+					if(level.previous_groups[i] != UINT16_MAX) {
+						uint16_t follow_i = structure[level.previous_groups[i]].end;
+						level.previous_groups[i] = (structure[follow_i].level == increment_level) ? follow_i : UINT16_MAX;
+					}
+
+				uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
+				for(uint8_t i = tree_depth-1; (i >= increment_level) && (i != UINT8_MAX); i--)
+					if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
+						subgroup_count = structure[level.previous_groups[i]].subgroup_count;
+
+				structure.push_back((Group) {structure_stack[increment_level+1].group, subgroup_count, increment_level, 0});
+				level.group = structure_total_i++;
+				level.subgroup_count = subgroup_count;
+				level.subgroup_i = 0;
+
+				for(uint8_t level_i = increment_level-1; level_i != UINT8_MAX; level_i--) {
+					FwTreeLevel& level = structure_stack[level_i];
+					structure[structure_stack[level_i].group].end = this_branch_end;
+
+					for(uint8_t i = level_i; i < increment_level; i++)
+						level.previous_groups[i] = UINT16_MAX;
+					for(uint8_t i = increment_level; i < tree_depth; i++) {
+						uint16_t higher_up = structure_stack[level_i+1].previous_groups[i];
+						level.previous_groups[i] = (higher_up == UINT16_MAX) ? UINT16_MAX : (higher_up + 1);
+					}
+
+					uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
+					for(int i = tree_depth-1; i >= level_i; i--)
+						if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
+							subgroup_count = structure[level.previous_groups[i]].subgroup_count;
+
+					structure.push_back((Group) {structure_stack[level_i+1].group, subgroup_count, level_i});
+					level.group = structure_total_i++;
+					level.subgroup_count = subgroup_count;
+					level.subgroup_i = 0;
+
+				}
+			}
+
+			else
+				for(uint8_t i = 0; i < tree_depth; i++)
+					structure[structure_stack[i].group].end = structure_total_i;
+		}
+
+		free(previous_groups);
+
+		*structure_size = structure.size();
+		Group *output = (Group*) malloc(structure.size() * sizeof(Group));
+		memcpy(output, structure.data(), structure.size() * sizeof(Group));
+
+		return output;
+	}
+
+	using harmony::Link;
+
+	Link *setup_harmony(uint16_t structure_size, uint8_t tree_depth, Group *structure, uint32_t min_relation, uint32_t max_relation, uint16_t *harmony_count, uint32_t *link_count)
+	{
+		std::vector<Link> prev_links; // Propagate the links through levels
+		std::vector<Link> next_links;
+		// The links, at this point, will contain group indices instead of harmony indices -- that'll be changed later
+
+		for(uint8_t level = tree_depth; level > 0; level--) { // Do level 0 separately
+			// level = 1 means we are dealing with links in between neighboring level-0 within the same level-1 group
+			// First, propagate the links from prev_links
+			for(const Link& prev : prev_links) {
+				uint16_t a = prev.a + 1; // Add 1 to move to the lower level
+				uint16_t b = prev.b + 1;
+				for(uint8_t i = 0; i < std::min(structure[prev.a].subgroup_count, structure[prev.b].subgroup_count); i++) {
+					next_links.push_back((Link) {a, b, prev.target_relation});
+					a = structure[a].end;
+					b = strucutre[b].end;
+				}
+			}
+
+			// Next, add new links for our level
+			for(uint16_t group_i = 0; group_i < structure_size; group_i++) {
+				Group group = structure[group_i];
+				if(group.level == level) {
+					if(group.subgroup_count > 1) {
+						uint16_t sub = group_i + 1;
+						for(uint16_t sub2 = structure[group_i + 1]; sub2 < group.end; sub2 = structure[sub].end) {
+							next_links.push_back(sub, sub2, level);
+							sub = sub2;
+						}
+					}
+					group_i = group.end; // Optimization, would have ran the same without it
+				}
+			}
+
+			std::swap(prev_links, next_links);
+			next_links.clear();
+		}
+
+		// Now do the relations in between beats
+		uint16_t *group_harmonies = (uint16_t*) malloc(structure_size * sizeof(uint16_t)); // Only initialized on level-0 group positions
+		// From now on, the "a" and "b" of the lins will actually refer to harmonies, not groups. The above array will be used to map that.
+		uint16_t harmony_i = 0;
+		// Start with level-0 links while filling in the group_harmonies lookup table
+		for(uint16_t group_i = 0; group_i < structure_size; group_i++)
+			if(structure[group_i].level == 0) {
+				for(uint8_t i = 0; i < structure[group_i].subgroup_count-1; i++)
+					next_links.push_back((Link) {harmony_i + i, harmony_i + i + 1, 0});
+				group_harmonies[group_i] = harmony_i;
+				harmony_i += structure[group_i].subgroup_count;
+			}
+		// Propagate the links for the final time
+		for(const Link& prev : prev_links)
+			for(uint8_t i = 0; i < std::min(structure[prev.a].subgroup_count, structure[prev.b].subgroup_count); i++)
+				next_links.push_back((Link) {group_harmonies[prev.a] + i, group_harmonies[prev.b] + i, prev.target_relation});
+		free(group_harmonies);
+
+		*link_count = next_links.size();
+		*harmony_count = harmony_i;
+		Link *output = (Link*) malloc(next_links.size() * sizeof(Link));
+		memcpy(output, next_links.data(), next_links.size() * sizeof(Link));
+
+		return output;
+	}
+}
+
+
+
+// Sound file stuff
+struct WavHeader
+{
+	char RIFF[4];
+	uint32_t file_size; // Full size since WAVE (inclusive)
+	char WAVE[4];
+	char FMT[4];
+	uint32_t format_size; // Bytes for the format chunk
+	uint16_t format;
+	uint16_t channels;
+	uint32_t samplerate;
+	uint32_t byterate;
+	uint16_t block_align;
+	uint16_t sample_size;
+	char DATA[4];
+	uint32_t data_size;
+
+	WavHeader(uint16_t time_units, uint16_t sample_size = 2)
+	{
+		memcpy(this->RIFF, "RIFF", 4); // Memcpy a string literal to avoid the 0 at the end of cstring
+		this->file_size = time_units * TIME_UNIT * sample_size + 36;
+		memcpy(this->WAVE, "WAVE", 4);
+		memcpy(this->FMT, "fmt ", 4);
+		this->format_size = 16;
+		this->format = 1; // PCM
+		this->channels = 1;
+		this->samplerate = SAMPLERATE;
+		this->byterate = sample_size * SAMPLERATE;
+		this->block_align = sample_size;
+		this->sample_size = sample_size * 8;
+		memcpy(this->DATA, "data", 4);
+		this->data_size = time_units * TIME_UNIT * sample_size;
+	}
+};
+
+void add_tone(int16_t pitch, uint32_t start, uint32_t end, uint16_t volume, uint16_t instrument, int16_t *instruments, int16_t *target)
+{
+	const uint16_t SAMPLES_PER_PERIOD = (uint16_t) (SAMPLERATE / BASE_TONE / pow(2, pitch / 12.));
+	uint32_t i = start;
+	for(; i < start + (volume >> 8); i++) // Yes, these *do* break when (volume / 128) > (end - start), but it isn't *that* fatal
+		target[i] += (((int32_t) instruments[instrument * 1024 + ((i % SAMPLES_PER_PERIOD) * 1024 / SAMPLES_PER_PERIOD)]) * (i - start)) >> 8;
+	for(; i < end - (volume >> 8); i++)
+		target[i] += (((int32_t) instruments[instrument * 1024 + ((i % SAMPLES_PER_PERIOD) * 1024 / SAMPLES_PER_PERIOD)]) * volume) >> 16;
+	for(; i < end; i++)
+		target[i] += (((int32_t) instruments[instrument * 1024 + ((i % SAMPLES_PER_PERIOD) * 1024 / SAMPLES_PER_PERIOD)]) * (end - i)) >> 8;
+}
+
+
+
+// Prime numbers if anybody cares
+uint32_t *primes;
+void load_primes()
+{
+	std::ifstream primes_file("primes16777216_uint32.bin", std::ios::binary | std::ios::ate);
+	size_t file_size = primes_file.tellg();
+	primes = (uint32_t*) malloc(file_size);
+	primes_file.seekg(0, std::ios::beg);
+	primes_file.read((char*) primes, file_size);
+	primes_file.close();
+}
+void unload_primes()
+{
+	free(primes);
 }
 
 
