@@ -499,18 +499,19 @@ namespace structure
 				for(uint8_t i = 0; i < std::min(structure[prev.a].subgroup_count, structure[prev.b].subgroup_count); i++) {
 					next_links.push_back((Link) {a, b, prev.target_relation});
 					a = structure[a].end;
-					b = strucutre[b].end;
+					b = structure[b].end;
 				}
 			}
 
 			// Next, add new links for our level
+			uint32_t curr_level_relation = ((((uint64_t) max_relation - min_relation) * u32_rand()) >> 32) + min_relation;
 			for(uint16_t group_i = 0; group_i < structure_size; group_i++) {
 				Group group = structure[group_i];
 				if(group.level == level) {
 					if(group.subgroup_count > 1) {
 						uint16_t sub = group_i + 1;
-						for(uint16_t sub2 = structure[group_i + 1]; sub2 < group.end; sub2 = structure[sub].end) {
-							next_links.push_back(sub, sub2, level);
+						for(uint16_t sub2 = structure[group_i + 1].end; sub2 < group.end; sub2 = structure[sub].end) {
+							next_links.push_back((Link) {sub, sub2, curr_level_relation});
 							sub = sub2;
 						}
 					}
@@ -527,17 +528,18 @@ namespace structure
 		// From now on, the "a" and "b" of the lins will actually refer to harmonies, not groups. The above array will be used to map that.
 		uint16_t harmony_i = 0;
 		// Start with level-0 links while filling in the group_harmonies lookup table
+		uint32_t curr_level_relation = ((((uint64_t) max_relation - min_relation) * u32_rand()) >> 32) + min_relation;
 		for(uint16_t group_i = 0; group_i < structure_size; group_i++)
 			if(structure[group_i].level == 0) {
 				for(uint8_t i = 0; i < structure[group_i].subgroup_count-1; i++)
-					next_links.push_back((Link) {harmony_i + i, harmony_i + i + 1, 0});
+					next_links.push_back((Link) {(uint16_t) (harmony_i + i), (uint16_t) (harmony_i + i + 1), curr_level_relation});
 				group_harmonies[group_i] = harmony_i;
 				harmony_i += structure[group_i].subgroup_count;
 			}
 		// Propagate the links for the final time
 		for(const Link& prev : prev_links)
 			for(uint8_t i = 0; i < std::min(structure[prev.a].subgroup_count, structure[prev.b].subgroup_count); i++)
-				next_links.push_back((Link) {group_harmonies[prev.a] + i, group_harmonies[prev.b] + i, prev.target_relation});
+				next_links.push_back((Link) {(uint16_t) (group_harmonies[prev.a] + i), (uint16_t) (group_harmonies[prev.b] + i), prev.target_relation});
 		free(group_harmonies);
 
 		*link_count = next_links.size();
@@ -645,7 +647,7 @@ int main(int argc, char **argv)
 	}
 
 	// Setting the pitch range
-	/*int16_t pitch_min, pitch_max; // inclusive, exclusive
+	int16_t pitch_min, pitch_max; // inclusive, exclusive
 	uint16_t pitch_range;
 	{
 		std::cout << "Enter pitch range (uint16): " << std::flush;
@@ -656,10 +658,10 @@ int main(int argc, char **argv)
 		}
 		pitch_min = -((int16_t) (pitch_range / 2));
 		pitch_max = (pitch_range / 2) + (pitch_range & 1);
-	}*/
+	}
 
 	//load_primes();
-	//harmony::load_dissonances();
+	harmony::load_dissonances();
 
 	// Old instrument generator, MIDI is the way to go; generates a sampled version of an instrument, that is then pitch-shifted when add_tone is called.
 	uint16_t instrument_count = 1;
@@ -704,23 +706,19 @@ int main(int argc, char **argv)
 
 	std::cout << "Structure size: " << structure_size << '\n';
 
-	/*std::cout << "i\tlevel\tSubC\tend\n";
-	for(int i = 0; i < structure_size; i++)
-		std::cout << i << '\t' << ((int) structure[i].level) << '\t' << ((int) structure[i].subgroup_count) << '\t' << structure[i].end << '\n';*/
+	uint16_t harmony_count;
+	uint32_t link_count;
+	harmony::Link *links = structure::setup_harmony(structure_size, structure_tree_depth, structure, 2'500'000'000, UINT32_MAX, &harmony_count, &link_count);
+	for(int i = 0; i < link_count; i++)
+		std::cout << "- " << links[i].a << '\t' << links[i].b << "\t: " << links[i].target_relation << '\n';
 
 
 
 	// Harmony diffuse test
-	/*int n = 6;
-	uint16_t harmony_count = n;
-	harmony::Link *links = (harmony::Link*) malloc((n+1) * sizeof(harmony::Link));
-	for(int i = 0; i < n; i++)
-		links[i] = {(uint16_t) i, (uint16_t) ((i+1) % n), 4'000'000'000};
-	links[n] = {0, (uint16_t) (n / 2), 3'000'000'000};
-	uint32_t *weights = harmony::generate_harmonies(harmony_count, pitch_range, 450'000'000, 20'000, n+1, links, NULL, NULL, false);
+	uint32_t *weights = harmony::generate_harmonies(harmony_count, pitch_range, 400'000'000, 20'000, link_count, links, NULL, NULL, false, false);
 
 
-	for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
+	/*for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
 		uint32_t *curr_weights = weights + ((uint32_t) harmony_i * pitch_range);
 		for(uint16_t i = 0; i < pitch_range; i++) {
 			std::cout << i << '\t';
@@ -736,11 +734,11 @@ int main(int argc, char **argv)
 			std::cout << '\n';
 		}
 		std::cout << "--------\n";
-	}
+	}*/
 
 
 	std::cout << "----Relations----\n";
-	for(uint16_t i = 0; i < n+1; i++)
+	for(uint16_t i = 0; i < link_count; i++)
 		std::cout << links[i].a << '\t' << links[i].b << '\t' << harmony::evaluate_relation(pitch_range, weights + ((uint32_t) pitch_range * links[i].a), weights + ((uint32_t) pitch_range * links[i].b)) << '\n';
 
 	std::cout << "----Complexities----\n";
@@ -765,21 +763,25 @@ int main(int argc, char **argv)
 		std::sort(curr_w_tones, curr_w_tones + accepted_tones[harmony_i], [=](WeightedTone a, WeightedTone b){return a.pitch < b.pitch;});
 	}
 
-	int16_t *samples = (int16_t*) malloc((total_accepted_tones + (4*harmony_count)) * TIME_UNIT * sizeof(int16_t));
-	//int16_t *samples = (int16_t*) malloc(4 * harmony_count * TIME_UNIT * sizeof(int16_t));
-	for(int i = 0; i < (TIME_UNIT * total_accepted_tones); i++)
+	std::cout << "WAAAAA" << std::endl;
+
+	//int16_t *samples = (int16_t*) malloc((total_accepted_tones + (4*harmony_count)) * TIME_UNIT * sizeof(int16_t));
+	int16_t *samples = (int16_t*) malloc(4 * harmony_count * TIME_UNIT * sizeof(int16_t));
+	for(int i = 0; i < (TIME_UNIT * 4 * harmony_count); i++)
 		samples[i] = 0;
 	uint16_t write_i = 0;
 	for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
-		WeightedTone *curr_w_tones = weighted_tones + ((uint32_t) harmony_i * pitch_range);*/
+		WeightedTone *curr_w_tones = weighted_tones + ((uint32_t) harmony_i * pitch_range);
 		/*for(int i = 0; i < accepted_tones[harmony_i]; i++) {
 			add_tone(curr_w_tones[i].pitch, write_i * TIME_UNIT, (write_i + 1) * TIME_UNIT, 0x80'00, 0, instruments, samples);
 			write_i++;
 		}*/
-		/*for(int i = 0; i < accepted_tones[harmony_i]; i++)
+		for(int i = 0; i < accepted_tones[harmony_i]; i++)
 			add_tone(curr_w_tones[i].pitch, write_i * TIME_UNIT, (write_i + 4) * TIME_UNIT, 0x20'00, 0, instruments, samples);
 		write_i += 4;
-	}*/
+	}
+
+	std::cout << "RAAAAA" << std::endl;
 
 	/*// Prefix sums
 	for(int i = 1; i < pitch_range; i++)
@@ -817,7 +819,7 @@ int main(int argc, char **argv)
 			*/
 
 
-	/*std::ofstream wav_file("sample.wav");
+	std::ofstream wav_file("sample.wav");
 	//WavHeader header(tone_count+1);
 	//WavHeader header(total_accepted_tones + (4*harmony_count));
 	WavHeader header(4 * harmony_count);
@@ -828,7 +830,7 @@ int main(int argc, char **argv)
 	wav_file.close();
 
 	//unload_primes();
-	harmony::unload_dissonances();*/
+	harmony::unload_dissonances();
 
 	return 0;
 }
