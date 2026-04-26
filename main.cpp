@@ -50,7 +50,9 @@ uint32_t roughly_gauss_0() // Peak of the distribution at 0. Standard deviation:
 
 
 
-namespace structure {
+
+namespace structure
+{
 	// Rhythmic structure generation
 	// TODO: add parallel trees
 	struct Group // Meant to have a bunch of these in an array; that's why it has a fixed length, and indices instead of pointers
@@ -61,7 +63,7 @@ namespace structure {
 		uint16_t end;
 	};
 
-	struct Level
+	struct FwTreeLevel
 	{
 		uint16_t group; // An index of a Group
 		uint16_t *previous_groups; // UINT16_MAX for none
@@ -78,7 +80,7 @@ namespace structure {
 	{
 		std::vector<Group> structure;
 		structure.resize(tree_depth);
-		Level *structure_stack = (Level*) malloc((tree_depth + 1) * sizeof(Level)); // Fortran-ordered; eg. the first element is of the least significant level; the one that changes the most often. Also, it's one deeper for an easier stop condition.
+		FwTreeLevel *structure_stack = (FwTreeLevel*) malloc((tree_depth + 1) * sizeof(FwTreeLevel)); // Fortran-ordered; eg. the first element is of the least significant level; the one that changes the most often. Also, it's one deeper for an easier stop condition.
 		uint16_t *previous_groups = (uint16_t*) malloc((uint16_t) tree_depth * (tree_depth+1) / 2 * sizeof(uint16_t));
 		for(uint16_t i = 0; i < ((uint16_t) tree_depth * (tree_depth+1) / 2); i++)
 			previous_groups[i] = UINT16_MAX;
@@ -103,7 +105,7 @@ namespace structure {
 
 			if(increment_level && (increment_level != tree_depth)) { // If increment_level was 0, that means no one is gonna have a follower. If it was the tree depth -- well that's used for the stop condition.
 				increment_level--;
-				Level& level = structure_stack[increment_level];
+				FwTreeLevel& level = structure_stack[increment_level];
 				uint16_t this_branch_end = structure_total_i;
 				structure[level.group].end = this_branch_end;
 
@@ -125,7 +127,7 @@ namespace structure {
 				level.subgroup_i = 0;
 
 				for(uint8_t level_i = increment_level-1; level_i != UINT8_MAX; level_i--) {
-					Level& level = structure_stack[level_i];
+					FwTreeLevel& level = structure_stack[level_i];
 					structure[structure_stack[level_i].group].end = this_branch_end;
 
 					for(uint8_t i = level_i; i < increment_level; i++)
@@ -158,6 +160,72 @@ namespace structure {
 		*structure_size = structure.size();
 		Group *output = (Group*) malloc(structure.size() * sizeof(Group));
 		memcpy(output, structure.data(), structure.size() * sizeof(Group));
+
+		return output;
+	}
+
+	using harmony::Link;
+
+	Link *setup_harmony(uint16_t structure_size, uint8_t tree_depth, Group *structure, uint32_t min_relation, uint32_t max_relation, uint16_t *harmony_count, uint32_t *link_count)
+	{
+		std::vector<Link> prev_links; // Propagate the links through levels
+		std::vector<Link> next_links;
+		// The links, at this point, will contain group indices instead of harmony indices -- that'll be changed later
+
+		for(uint8_t level = tree_depth; level > 0; level--) { // Do level 0 separately
+			// level = 1 means we are dealing with links in between neighboring level-0 within the same level-1 group
+			// First, propagate the links from prev_links
+			for(const Link& prev : prev_links) {
+				uint16_t a = prev.a + 1; // Add 1 to move to the lower level
+				uint16_t b = prev.b + 1;
+				for(uint8_t i = 0; i < std::min(structure[prev.a].subgroup_count, structure[prev.b].subgroup_count); i++) {
+					next_links.push_back((Link) {a, b, prev.target_relation});
+					a = structure[a].end;
+					b = strucutre[b].end;
+				}
+			}
+
+			// Next, add new links for our level
+			for(uint16_t group_i = 0; group_i < structure_size; group_i++) {
+				Group group = structure[group_i];
+				if(group.level == level) {
+					if(group.subgroup_count > 1) {
+						uint16_t sub = group_i + 1;
+						for(uint16_t sub2 = structure[group_i + 1]; sub2 < group.end; sub2 = structure[sub].end) {
+							next_links.push_back(sub, sub2, level);
+							sub = sub2;
+						}
+					}
+					group_i = group.end; // Optimization, would have ran the same without it
+				}
+			}
+
+			std::swap(prev_links, next_links);
+			next_links.clear();
+		}
+
+		// Now do the relations in between beats
+		uint16_t *group_harmonies = (uint16_t*) malloc(structure_size * sizeof(uint16_t)); // Only initialized on level-0 group positions
+		// From now on, the "a" and "b" of the lins will actually refer to harmonies, not groups. The above array will be used to map that.
+		uint16_t harmony_i = 0;
+		// Start with level-0 links while filling in the group_harmonies lookup table
+		for(uint16_t group_i = 0; group_i < structure_size; group_i++)
+			if(structure[group_i].level == 0) {
+				for(uint8_t i = 0; i < structure[group_i].subgroup_count-1; i++)
+					next_links.push_back((Link) {harmony_i + i, harmony_i + i + 1, 0});
+				group_harmonies[group_i] = harmony_i;
+				harmony_i += structure[group_i].subgroup_count;
+			}
+		// Propagate the links for the final time
+		for(const Link& prev : prev_links)
+			for(uint8_t i = 0; i < std::min(structure[prev.a].subgroup_count, structure[prev.b].subgroup_count); i++)
+				next_links.push_back((Link) {group_harmonies[prev.a] + i, group_harmonies[prev.b] + i, prev.target_relation});
+		free(group_harmonies);
+
+		*link_count = next_links.size();
+		*harmony_count = harmony_i;
+		Link *output = (Link*) malloc(next_links.size() * sizeof(Link));
+		memcpy(output, next_links.data(), next_links.size() * sizeof(Link));
 
 		return output;
 	}
@@ -571,6 +639,7 @@ int main(int argc, char **argv)
 			u32_srand(seed);
 		else {
 			seed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+			seed = (((seed << 2) & 0x0'ff'ff'ff'fc) << 32) | (seed >> 30 << 2);
 			std::cout << "Seed: " << seed << std::endl;
 			u32_srand(seed);
 		}
