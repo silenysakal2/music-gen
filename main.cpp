@@ -494,14 +494,14 @@ namespace structure
 
 	using harmony::Link;
 
-	Link *setup_harmony(uint16_t structure_size, uint8_t tree_depth, Group *structure, uint32_t min_relation, uint32_t max_relation, uint16_t *harmony_count, uint32_t *link_count)
+	Link *setup_harmony(uint16_t structure_size, uint8_t tree_depth, Group *structure, uint8_t cutoff, uint32_t min_relation, uint32_t max_relation, uint16_t *harmony_count, uint32_t *link_count)
 	{
 		std::vector<Link> prev_links; // Propagate the links through levels
 		std::vector<Link> next_links;
 		// The links, at this point, will contain group indices instead of harmony indices -- that'll be changed later
 
-		for(uint8_t level = tree_depth; level > 0; level--) { // Do level 0 separately
-			// level = 1 means we are dealing with links in between neighboring level-0 within the same level-1 group
+		for(uint8_t level = tree_depth; level > cutoff; level--) { // Do the cutoff level separately
+			// level = 1 means we are dealing with links in between neighboring level-0 groups within the same level-1 group
 			// First, propagate the links from prev_links
 			for(const Link& prev : prev_links) {
 				uint16_t a = prev.a + 1; // Add 1 to move to the lower level
@@ -533,14 +533,14 @@ namespace structure
 			next_links.clear();
 		}
 
-		// Now do the relations in between beats
-		uint16_t *group_harmonies = (uint16_t*) malloc(structure_size * sizeof(uint16_t)); // Only initialized on level-0 group positions
-		// From now on, the "a" and "b" of the lins will actually refer to harmonies, not groups. The above array will be used to map that.
+		uint16_t *group_harmonies = (uint16_t*) malloc(structure_size * sizeof(uint16_t)); // Only initialized on cutoff-level group positions
+		// From now on, the "a" and "b" of the links will actually refer to harmonies, not groups. The above array will be used to map that.
 		uint16_t harmony_i = 0;
 		// Start with level-0 links while filling in the group_harmonies lookup table
 		uint32_t curr_level_relation = ((((uint64_t) max_relation - min_relation) * u32_rand()) >> 32) + min_relation;
+		// Now do the relations within the same cutoff-level group
 		for(uint16_t group_i = 0; group_i < structure_size; group_i++)
-			if(structure[group_i].level == 0) {
+			if(structure[group_i].level == cutoff) {
 				for(uint8_t i = 0; i < structure[group_i].subgroup_count-1; i++)
 					next_links.push_back((Link) {(uint16_t) (harmony_i + i), (uint16_t) (harmony_i + i + 1), curr_level_relation});
 				group_harmonies[group_i] = harmony_i;
@@ -692,8 +692,17 @@ int main(int argc, char **argv)
 	int structure_tree_depth;
 	std::cout << "Enter structure tree depth: ";
 	std::cin >> structure_tree_depth;
+
+
+	int structure_cutoff;
+	std::cout << "Enter structure cutoff for harmony setup: ";
+	std::cin >> structure_cutoff;
+
+
 	uint16_t structure_size;
 	structure::Group *structure = structure::forward_tree(0, structure_tree_depth, &structure_size);
+	uint16_t structure_unit_count = structure[0].unit_count;
+
 	int level = structure_tree_depth;
 	for(int i = 0; i < structure_size; i++) {
 		for(; level > (structure[i].level+1); level--)
@@ -728,11 +737,11 @@ int main(int argc, char **argv)
 		std::cout << "</div>";
 	std::cout << "</div>\n\n";
 
-	std::cout << "Structure size: " << structure_size << '\n';
+	std::cout << "Structure size: " << structure_size << "\nBeat count: " << structure_unit_count << '\n';
 
 	uint16_t harmony_count;
 	uint32_t link_count;
-	harmony::Link *links = structure::setup_harmony(structure_size, structure_tree_depth, structure, 2'500'000'000, UINT32_MAX, &harmony_count, &link_count);
+	harmony::Link *links = structure::setup_harmony(structure_size, structure_tree_depth, structure, structure_cutoff, 2'500'000'000, UINT32_MAX, &harmony_count, &link_count);
 	for(int i = 0; i < link_count; i++)
 		std::cout << "- " << links[i].a << '\t' << links[i].b << "\t: " << links[i].target_relation << '\n';
 
@@ -787,21 +796,32 @@ int main(int argc, char **argv)
 		std::sort(curr_w_tones, curr_w_tones + accepted_tones[harmony_i], [=](WeightedTone a, WeightedTone b){return a.pitch < b.pitch;});
 	}
 
-	//int16_t *samples = (int16_t*) malloc((total_accepted_tones + (4*harmony_count)) * TIME_UNIT * sizeof(int16_t));
-	int16_t *samples = (int16_t*) malloc(harmony_count * TIME_UNIT * sizeof(int16_t));
-	for(int i = 0; i < (TIME_UNIT * harmony_count); i++)
+	std::cout << "WAAAA" << std::endl;
+
+	int16_t *samples = (int16_t*) malloc((structure_unit_count*2) * TIME_UNIT * sizeof(int16_t));
+	for(int i = 0; i < (TIME_UNIT * structure_unit_count); i++)
 		samples[i] = 0;
 	uint16_t write_i = 0;
+	uint16_t group_i = 0;
 	for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
 		WeightedTone *curr_w_tones = weighted_tones + ((uint32_t) harmony_i * pitch_range);
 		/*for(int i = 0; i < accepted_tones[harmony_i]; i++) {
 			add_tone(curr_w_tones[i].pitch, write_i * TIME_UNIT, (write_i + 1) * TIME_UNIT, 0x80'00, 0, instruments, samples);
 			write_i++;
 		}*/
+		if(structure_cutoff)
+			while(structure[group_i].level != (structure_cutoff-1))
+				group_i++;
 		for(int i = 0; i < accepted_tones[harmony_i]; i++)
-			add_tone(curr_w_tones[i].pitch, write_i * TIME_UNIT, (write_i + 1) * TIME_UNIT, 0x20'00, 0, instruments, samples);
-		write_i++;
+			add_tone(curr_w_tones[i].pitch, write_i * TIME_UNIT, (write_i + (structure_cutoff ? structure[group_i].unit_count : 1)) * TIME_UNIT, 0x20'00, 0, instruments, samples);
+		if(structure_cutoff)
+			write_i += structure[group_i++].unit_count;
+		else {
+			write_i++; group_i++;
+		}
 	}
+
+	std::cout << "RAAAA" << std::endl;
 
 	/*// Prefix sums
 	for(int i = 1; i < pitch_range; i++)
@@ -840,13 +860,9 @@ int main(int argc, char **argv)
 
 
 	std::ofstream wav_file("sample.wav");
-	//WavHeader header(tone_count+1);
-	//WavHeader header(total_accepted_tones + (4*harmony_count));
-	WavHeader header(harmony_count);
+	WavHeader header(structure_unit_count);
 	wav_file.write((char*) &header, sizeof(WavHeader));
-	//wav_file.write((char*) samples, (tone_count+1) * TIME_UNIT * sizeof(int16_t));
-	//wav_file.write((char*) samples, (total_accepted_tones + (4*harmony_count)) * TIME_UNIT * sizeof(int16_t));
-	wav_file.write((char*) samples, harmony_count * TIME_UNIT * sizeof(int16_t));
+	wav_file.write((char*) samples, structure_unit_count * TIME_UNIT * sizeof(int16_t));
 	wav_file.close();
 
 	//unload_primes();
