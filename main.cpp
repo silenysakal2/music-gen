@@ -404,7 +404,7 @@ namespace structure
 			previous_groups[i] = UINT16_MAX;
 		uint16_t *curr_prev_groups = previous_groups;
 		for(uint8_t i = 0; i < tree_depth; i++) {
-			uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
+			uint8_t subgroup_count = (uint8_t) ((roughly_gauss_0() + (3 << 28)) >> 29);
 			structure[tree_depth - i - 1].parent = tree_depth - i - 2; // Will be UINT16_MAX for root
 			structure[tree_depth - i - 1].subgroup_count = subgroup_count;
 			structure[tree_depth - i - 1].level = i;
@@ -434,7 +434,7 @@ namespace structure
 						level.previous_groups[i] = (structure[follow_i].level == increment_level) ? follow_i : UINT16_MAX;
 					}
 
-				uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
+				uint8_t subgroup_count = (uint8_t) ((roughly_gauss_0() + (3 << 28)) >> 29);
 				for(uint8_t i = tree_depth-1; (i >= increment_level) && (i != UINT8_MAX); i--)
 					if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
 						subgroup_count = structure[level.previous_groups[i]].subgroup_count;
@@ -455,7 +455,7 @@ namespace structure
 						level.previous_groups[i] = (higher_up == UINT16_MAX) ? UINT16_MAX : (higher_up + 1);
 					}
 
-					uint8_t subgroup_count = (uint8_t) (roughly_gauss_0() >> 29) + 1;
+					uint8_t subgroup_count = (uint8_t) ((roughly_gauss_0() + (3 << 28)) >> 29);
 					for(int i = tree_depth-1; i >= level_i; i--)
 						if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
 							subgroup_count = structure[level.previous_groups[i]].subgroup_count;
