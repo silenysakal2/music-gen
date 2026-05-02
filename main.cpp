@@ -704,6 +704,20 @@ int main(int argc, char **argv)
 		std::cout << "--";
 	std::cout << '\n';
 
+	std::cout << "\n<div class=\"tree\">";
+	for(int i = 0; i < structure_size; i++) {
+		if(i && (!structure[i-1].level))
+			for(int index = 0; index <= structure[i].level; index++)
+				std::cout << "</div>";
+		std::cout << "<div class=\"branch\">";
+		if(!structure[i].level)
+			for(int index = 0; index < structure[i].subgroup_count; index++)
+				std::cout << "<div class=\"unit\"></div>";
+	}
+	for(int index = 0; index < structure_tree_depth; index++)
+		std::cout << "</div>";
+	std::cout << "</div>\n\n";
+
 	std::cout << "Structure size: " << structure_size << '\n';
 
 	uint16_t harmony_count;
@@ -763,11 +777,9 @@ int main(int argc, char **argv)
 		std::sort(curr_w_tones, curr_w_tones + accepted_tones[harmony_i], [=](WeightedTone a, WeightedTone b){return a.pitch < b.pitch;});
 	}
 
-	std::cout << "WAAAAA" << std::endl;
-
 	//int16_t *samples = (int16_t*) malloc((total_accepted_tones + (4*harmony_count)) * TIME_UNIT * sizeof(int16_t));
-	int16_t *samples = (int16_t*) malloc(4 * harmony_count * TIME_UNIT * sizeof(int16_t));
-	for(int i = 0; i < (TIME_UNIT * 4 * harmony_count); i++)
+	int16_t *samples = (int16_t*) malloc(harmony_count * TIME_UNIT * sizeof(int16_t));
+	for(int i = 0; i < (TIME_UNIT * harmony_count); i++)
 		samples[i] = 0;
 	uint16_t write_i = 0;
 	for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
@@ -777,11 +789,9 @@ int main(int argc, char **argv)
 			write_i++;
 		}*/
 		for(int i = 0; i < accepted_tones[harmony_i]; i++)
-			add_tone(curr_w_tones[i].pitch, write_i * TIME_UNIT, (write_i + 4) * TIME_UNIT, 0x20'00, 0, instruments, samples);
-		write_i += 4;
+			add_tone(curr_w_tones[i].pitch, write_i * TIME_UNIT, (write_i + 1) * TIME_UNIT, 0x20'00, 0, instruments, samples);
+		write_i++;
 	}
-
-	std::cout << "RAAAAA" << std::endl;
 
 	/*// Prefix sums
 	for(int i = 1; i < pitch_range; i++)
@@ -822,11 +832,11 @@ int main(int argc, char **argv)
 	std::ofstream wav_file("sample.wav");
 	//WavHeader header(tone_count+1);
 	//WavHeader header(total_accepted_tones + (4*harmony_count));
-	WavHeader header(4 * harmony_count);
+	WavHeader header(harmony_count);
 	wav_file.write((char*) &header, sizeof(WavHeader));
 	//wav_file.write((char*) samples, (tone_count+1) * TIME_UNIT * sizeof(int16_t));
 	//wav_file.write((char*) samples, (total_accepted_tones + (4*harmony_count)) * TIME_UNIT * sizeof(int16_t));
-	wav_file.write((char*) samples, 4 * harmony_count * TIME_UNIT * sizeof(int16_t));
+	wav_file.write((char*) samples, harmony_count * TIME_UNIT * sizeof(int16_t));
 	wav_file.close();
 
 	//unload_primes();
