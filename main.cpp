@@ -379,6 +379,7 @@ namespace structure
 		uint8_t subgroup_count;
 		uint8_t level;
 		uint16_t end;
+		uint16_t unit_count;
 	};
 
 	struct FwTreeLevel
@@ -408,6 +409,8 @@ namespace structure
 			structure[tree_depth - i - 1].parent = tree_depth - i - 2; // Will be UINT16_MAX for root
 			structure[tree_depth - i - 1].subgroup_count = subgroup_count;
 			structure[tree_depth - i - 1].level = i;
+			// .end is left uninitialized
+			structure[tree_depth - i - 1].unit_count = 0; // At this point in time, it'll contain the start beat, the length will be determined when it's closed
 			//                    group                           previous_group    subgroup_count  subgroup_i ref_weight                 changiness
 			structure_stack[i] = {(uint8_t) (tree_depth - i - 1), curr_prev_groups, subgroup_count, 0,         ~(roughly_gauss_0() >> 1), u32_rand() >> (32 - i)};
 			curr_prev_groups += tree_depth - i - 1;
@@ -415,17 +418,21 @@ namespace structure
 		//                             group       previous_group    subgroup_count subgroup_i ref_weight changiness
 		structure_stack[tree_depth] = {UINT16_MAX, curr_prev_groups, 2,             0,         0,         0}; // Why two subgroups? So that it doesn't go into the higher level when incremented and can act as a stop condition.
 		uint16_t structure_total_i = tree_depth;
+		uint16_t unit_i = 0; // e.g. the number of units/beats that have passed so far
 
 		while(!structure_stack[tree_depth].subgroup_i) {
+			unit_i += structure[structure_stack[0].group].subgroup_count;
+
 			uint8_t increment_level;
-			for(increment_level = 0; structure_stack[increment_level].subgroup_i == structure_stack[increment_level].subgroup_count-1; increment_level++);
+			for(increment_level = 1; structure_stack[increment_level].subgroup_i == structure_stack[increment_level].subgroup_count-1; increment_level++); // We start here with increment_level at 1 because the level-0 one has already been sorted out by incrementing the beat count.
 			structure_stack[increment_level].subgroup_i++;
 
-			if(increment_level && (increment_level != tree_depth)) { // If increment_level was 0, that means no one is gonna have a follower. If it was the tree depth -- well that's used for the stop condition.
+			if(increment_level != tree_depth) { // If increment_level was the tree depth -- well that's used for the stop condition.
 				increment_level--;
 				FwTreeLevel& level = structure_stack[increment_level];
 				uint16_t this_branch_end = structure_total_i;
 				structure[level.group].end = this_branch_end;
+				structure[level.group].unit_count = unit_i - structure[level.group].unit_count; // Up to this point, unit_count has held the start unit index. Here, when enclosing the group, we calculate the actual unit count.
 
 				level.previous_groups[increment_level] = level.group;
 				for(uint8_t i = increment_level+1; i < tree_depth; i++)
@@ -439,7 +446,7 @@ namespace structure
 					if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
 						subgroup_count = structure[level.previous_groups[i]].subgroup_count;
 
-				structure.push_back((Group) {structure_stack[increment_level+1].group, subgroup_count, increment_level, 0});
+				structure.push_back((Group) {structure_stack[increment_level+1].group, subgroup_count, increment_level, 0, unit_i}); // .end is left uninitialized
 				level.group = structure_total_i++;
 				level.subgroup_count = subgroup_count;
 				level.subgroup_i = 0;
@@ -447,6 +454,7 @@ namespace structure
 				for(uint8_t level_i = increment_level-1; level_i != UINT8_MAX; level_i--) {
 					FwTreeLevel& level = structure_stack[level_i];
 					structure[structure_stack[level_i].group].end = this_branch_end;
+					structure[structure_stack[level_i].group].unit_count = unit_i - structure[structure_stack[level_i].group].unit_count; // Up to this point, unit_count has held the start unit index. Here, when enclosing the group, we calculate the actual unit count.
 
 					for(uint8_t i = level_i; i < increment_level; i++)
 						level.previous_groups[i] = UINT16_MAX;
@@ -460,7 +468,7 @@ namespace structure
 						if((level.previous_groups[i] != UINT16_MAX) && (u32_rand() < structure_stack[i].ref_weight))
 							subgroup_count = structure[level.previous_groups[i]].subgroup_count;
 
-					structure.push_back((Group) {structure_stack[level_i+1].group, subgroup_count, level_i});
+					structure.push_back((Group) {structure_stack[level_i+1].group, subgroup_count, level_i, 0, unit_i}); // .end is left uninitialized
 					level.group = structure_total_i++;
 					level.subgroup_count = subgroup_count;
 					level.subgroup_i = 0;
@@ -469,8 +477,10 @@ namespace structure
 			}
 
 			else
-				for(uint8_t i = 0; i < tree_depth; i++)
+				for(uint8_t i = 0; i < tree_depth; i++) {
 					structure[structure_stack[i].group].end = structure_total_i;
+					structure[structure_stack[i].group].unit_count = unit_i - structure[structure_stack[i].group].unit_count;
+				}
 		}
 
 		free(previous_groups);
