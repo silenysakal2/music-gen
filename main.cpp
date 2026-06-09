@@ -601,6 +601,7 @@ struct WavHeader
 void add_tone(int16_t pitch, uint32_t start, uint32_t end, uint16_t volume, uint16_t instrument, int16_t *instruments, int16_t *target)
 {
 	const uint16_t SAMPLES_PER_PERIOD = (uint16_t) (SAMPLERATE / BASE_TONE / pow(2, pitch / 12.));
+	volume = (uint16_t) (((uint32_t) volume * SAMPLES_PER_PERIOD) >> 8);
 	uint32_t i = start;
 	for(; i < start + (volume >> 8); i++) // Yes, these *do* break when (volume / 128) > (end - start), but it isn't *that* fatal
 		target[i] += (((int32_t) instruments[instrument * 1024 + ((i % SAMPLES_PER_PERIOD) * 1024 / SAMPLES_PER_PERIOD)]) * (i - start)) >> 8;
