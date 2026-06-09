@@ -53,12 +53,12 @@ uint32_t roughly_gauss_0() // Peak of the distribution at 0. Standard deviation:
 namespace harmony
 {
 	// Dissonances
-	double *dissonances;
+	float *dissonances;
 	void load_dissonances()
 	{
 		std::ifstream dissonances_file("dissonance_wellTemperament_16octaves.bin", std::ios::binary | std::ios::ate);
 		size_t file_size = dissonances_file.tellg();
-		dissonances = (double*) malloc((32 * 12 + 1) * sizeof(double));
+		dissonances = (float*) malloc((32 * 12 + 1) * sizeof(float));
 		dissonances_file.seekg(0, std::ios::beg);
 		dissonances_file.read((char*) dissonances, file_size);
 		dissonances_file.close();
@@ -74,7 +74,7 @@ namespace harmony
 
 	// Two-tone complexity models
 
-	uint32_t complexity_ptolemaic(int16_t pitch_d)
+	float complexity_ptolemaic(int16_t pitch_d)
 	{
 		static const uint8_t OCTAVE_LOCAL_NONTWO[12] = {
 			0, // Unison
@@ -107,84 +107,82 @@ namespace harmony
 
 		uint8_t octave_relative = (pitch_d >= 0) ? (pitch_d % 12) : (pitch_d % 12 + 12);
 		int16_t octaves = (pitch_d - octave_relative) / 12;
-		return (OCTAVE_LOCAL_NONTWO[octave_relative] + (2 * abs(octaves + OCTAVE_LOCAL_TWOES[octave_relative]))) * 0x8'00; // Scale so that the maximum is about 0x1'00'00
+		return (OCTAVE_LOCAL_NONTWO[octave_relative] + (2 * abs(octaves + OCTAVE_LOCAL_TWOES[octave_relative]))) * 32.; // Scale so that the maximum is about 0x1'00'00
 	}
 
 
-	uint32_t complexity_dissonance(int16_t pitch_d)
+	float complexity_dissonance(int16_t pitch_d)
 	{
-		return (uint32_t) (dissonances[pitch_d] * 0x1'00'00);
+		return dissonances[pitch_d];
 	}
 
 
 
-	void generate_simple_target_relative_complexities(uint16_t pitch_range, uint32_t *target_relative_complexities)
+	void generate_simple_target_relative_complexities(uint16_t pitch_range, float *target_relative_complexities)
 	{
 		const uint16_t cutoff_size = 16; // NOTE: if you change this number from 16, the sum formula will not work.
 		for(uint16_t i = 0; i < std::min(cutoff_size, (uint16_t) (pitch_range / 2)); i++)
-			target_relative_complexities[i] = ((uint32_t) i << 12) + (1 << 11);
+			target_relative_complexities[i] = i + 0.5;
 		for(uint16_t i = std::min(16, pitch_range / 2); i < std::max(pitch_range - 16, pitch_range / 2); i++)
-			target_relative_complexities[i] = 1 << 16;
+			target_relative_complexities[i] = cutoff_size;
 		for(uint16_t i = std::max(pitch_range - 16, pitch_range / 2); i < pitch_range; i++)
-			target_relative_complexities[i] = (((uint32_t) pitch_range - i) << 12) - (1 << 11);
+			target_relative_complexities[i] = pitch_range - i - 0.5;
 
 		// Scale the target relative complexities so that they sum up to 2^32
-		uint64_t target_complexity_sum = (pitch_range >= 32) ? ((uint64_t) pitch_range * 0x1'00'00 - (0x1'00'00 * 16)) : ((uint64_t) pitch_range * 0x1'00'00 - ((pitch_range & 1) ? ((pitch_range-1) * (pitch_range+1) * 0x4'00) : (pitch_range * pitch_range * 0x4'00)));
+		float target_complexity_sum = (pitch_range >= (2*cutoff_size)) ? ((float) pitch_range * cutoff_size - ((float) cutoff_size * cutoff_size)) : (0.25 * pitch_range * pitch_range + ((pitch_range & 1) ? 0.25 : 0));
 		/*uint64_t target_complexity_sum = 0;
 		for(uint16_t i = 0; i < pitch_range; i++)
 			target_complexity_sum += target_relative_complexities[i];*/
 
 		for(uint16_t i = 0; i < pitch_range; i++)
-			target_relative_complexities[i] = ((uint64_t) target_relative_complexities[i] << 32) / target_complexity_sum;
+			target_relative_complexities[i] = target_relative_complexities[i] / target_complexity_sum;
 	}
 
 
-	void initialize_simple_weights(uint16_t pitch_range, uint32_t *target_relative_complexities, uint32_t *weights)
+	void initialize_simple_weights(uint16_t pitch_range, float *target_relative_complexities, float *weights)
 	{
 		for(uint16_t i = 0; i < pitch_range; i++)
-			weights[i] = (((uint64_t) roughly_gauss_0() + (3 << 28)) * target_relative_complexities[i]) >> 31;
-		uint64_t sum = 0;
+			weights[i] = ((uint64_t) roughly_gauss_0() + (3 << 28)) * target_relative_complexities[i];
+		float sum = 0;
 		for(uint16_t i = 0; i < pitch_range; i++)
 			sum += weights[i];
-		uint64_t mul = ((((uint64_t) 1 << 63) / sum) << 1) + ((((uint64_t) 1 << 63) % sum >= (sum / 2)) ? 1 : 0); // Emulate the division of 2^64 by sum on 64-bit machines
+		float mul = 1 / sum;
 		for(uint16_t i = 0; i < pitch_range; i++)
-		weights[i] = (weights[i] * mul) >> 32;
+			weights[i] = weights[i] * mul;
 	}
 
 
-	uint32_t evaluate_complexity(uint16_t pitch_range, uint32_t *weights)
+	float evaluate_complexity(uint16_t pitch_range, float *weights)
 	{
-		uint64_t complexity = 0;
+		float complexity = 0;
 		for(uint16_t tone_a = 0; tone_a < pitch_range; tone_a++)
 			for(uint16_t tone_b = 0; tone_b < pitch_range; tone_b++)
-				complexity += (((uint64_t) weights[tone_a] * weights[tone_b]) >> 32) * complexity_dissonance((int16_t) tone_a - tone_b);
-		return complexity >> 16;
+				complexity += weights[tone_a] * weights[tone_b] * complexity_dissonance((int16_t) tone_a - tone_b);
+		return complexity;
 	}
 
 
-	void improve_harmony(uint16_t pitch_range, uint32_t target_complexity, uint32_t *target_relative_complexities, uint32_t *source_weights, uint32_t *target_weights)
+	void improve_harmony(uint16_t pitch_range, float target_complexity, float *target_relative_complexities, float *source_weights, float *target_weights)
 	{
 		for(uint16_t current_tone = 0; current_tone < pitch_range; current_tone++) {
-			uint64_t current_complexity = 0;
+			float current_complexity = 0;
 			for(uint16_t tone2 = 0; tone2 < pitch_range; tone2++)
-				current_complexity += (((uint64_t) source_weights[current_tone] * source_weights[tone2]) >> 32) * complexity_dissonance((int16_t) current_tone - tone2);
+				current_complexity += source_weights[current_tone] * source_weights[tone2] * complexity_dissonance((int16_t) current_tone - tone2);
 			current_complexity /= target_relative_complexities[current_tone];
-			current_complexity <<= 17;
-			//if(current_complexity > target_complexity)
-			target_weights[current_tone] += ((int64_t) target_complexity - current_complexity) >> 8;
+			target_weights[current_tone] += (target_complexity - current_complexity) / 1024;
 		}
 	}
 
 
 
 	// TODO: In the future, I'd like to implement an early stop so not all the iterations have to occur. That's why it's called `iteration_limit` rather than `iteration_count`.
-	uint32_t *generate_harmony(uint16_t pitch_range, uint32_t target_complexity, uint32_t iteration_limit, uint32_t *target_relative_complexities = NULL, uint32_t *weights = NULL, bool custom_initial_weights = false)
+	float *generate_harmony(uint16_t pitch_range, float target_complexity, uint32_t iteration_limit, float *target_relative_complexities = NULL, float *weights = NULL, bool custom_initial_weights = false)
 	{
 		// Ensure target relative complexities are defined
 		bool target_relative_complexities_defined = true;
 		if(!target_relative_complexities) {
 			target_relative_complexities_defined = false;
-			target_relative_complexities = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
+			target_relative_complexities = (float*) malloc(pitch_range * sizeof(float));
 			generate_simple_target_relative_complexities(pitch_range, target_relative_complexities);
 		}
 
@@ -193,40 +191,40 @@ namespace harmony
 		bool weights_allocated = true;
 		if(!weights) {
 			weights_allocated = false;
-			weights = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
+			weights = (float*) malloc(pitch_range * sizeof(float));
 		}
 		if((!weights_allocated) || (!custom_initial_weights))
 			initialize_simple_weights(pitch_range, target_relative_complexities, weights);
 
-		uint32_t *weights2 = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
+		float *weights2 = (float*) malloc(pitch_range * sizeof(float));
 
 
 		uint32_t iteration_i; // Keep the variable so that we know the number of iterations that actually occured
 		for(iteration_i = 0; iteration_i < iteration_limit; iteration_i++) {
-			memcpy(weights2, weights, pitch_range * sizeof(uint32_t));
+			memcpy(weights2, weights, pitch_range * sizeof(float));
 
 			improve_harmony(pitch_range, target_complexity, target_relative_complexities, weights, weights2);
 
 			// Scale to sum up to 2^32
-			uint64_t sum = 0;
+			float sum = 0;
 			for(uint16_t i = 0; i < pitch_range; i++)
 				sum += weights2[i];
-			uint64_t mul = ((((uint64_t) 1 << 63) / sum) << 1) + ((((uint64_t) 1 << 63) % sum >= (sum / 2)) ? 1 : 0); // Emulate the division of 2^64 by `sum` on 64-bit machines
+			float mul = 1 / sum; // Emulate the division of 2^64 by `sum` on 64-bit machines
 			for(uint16_t i = 0; i < pitch_range; i++)
-				weights2[i] = (weights2[i] * mul) >> 32;
+				weights2[i] = weights2[i] * mul;
 
 			// Swap
-			uint32_t *tmp = weights;
+			float *tmp = weights;
 			weights = weights2;
 			weights2 = tmp;
 		}
 
 		std::cout << "Iteration count: " << iteration_i << '\n';
 		if(iteration_i & 1) {
-			uint32_t *tmp = weights;
+			float *tmp = weights;
 			weights = weights2;
 			weights2 = tmp;
-			memcpy(weights, weights2, pitch_range * sizeof(uint32_t));
+			memcpy(weights, weights2, pitch_range * sizeof(float));
 		}
 
 
@@ -243,49 +241,49 @@ namespace harmony
 	struct Link
 	{
 		uint16_t a, b;
-		uint32_t target_relation;
+		float target_relation;
 	};
 
 
-	uint32_t evaluate_relation(uint16_t pitch_range, uint32_t *weights_a, uint32_t *weights_b)
+	float evaluate_relation(uint16_t pitch_range, float *weights_a, float *weights_b)
 	{
-		uint32_t relation = 0;
+		float relation = 0;
 		for(uint16_t i = 0; i < pitch_range; i++)
-			relation += (uint32_t) sqrt((uint64_t) weights_a[i] * weights_b[i]);
+			relation += sqrt(weights_a[i] * weights_b[i]);
 		return relation;
 	}
 
 
-	void iterate_link(Link link, uint16_t pitch_range, uint32_t *source_weights, uint32_t *target_weights)
+	void iterate_link(Link link, uint16_t pitch_range, float *source_weights, float *target_weights)
 	{
-		uint32_t *source_a = source_weights + ((uint32_t) link.a * pitch_range);
-		uint32_t *source_b = source_weights + ((uint32_t) link.b * pitch_range);
-		uint32_t *target_a = target_weights + ((uint32_t) link.a * pitch_range);
-		uint32_t *target_b = target_weights + ((uint32_t) link.b * pitch_range);
+		float *source_a = source_weights + ((uint32_t) link.a * pitch_range);
+		float *source_b = source_weights + ((uint32_t) link.b * pitch_range);
+		float *target_a = target_weights + ((uint32_t) link.a * pitch_range);
+		float *target_b = target_weights + ((uint32_t) link.b * pitch_range);
 
-		uint32_t relation = 0;
+		float relation = 0;
 		for(uint16_t i = 0; i < pitch_range; i++)
-			relation += (uint32_t) sqrt((uint64_t) source_a[i] * source_b[i]);
+			relation += sqrt(source_a[i] * source_b[i]);
 
 		for(uint16_t i = 0; i < pitch_range; i++) {
-			uint16_t sqrt_a = (uint16_t) sqrt(source_a[i]);
-			uint16_t sqrt_b = (uint16_t) sqrt(source_b[i]);
+			float sqrt_a = sqrt(source_a[i]);
+			float sqrt_b = sqrt(source_b[i]);
 			if(sqrt_a && sqrt_b) {
-				target_a[i] += (((int64_t) link.target_relation - relation) * sqrt_a * sqrt_b) >> 36;
-				target_b[i] += (((int64_t) link.target_relation - relation) * sqrt_a * sqrt_b) >> 36;
+				target_a[i] += (link.target_relation - relation) * sqrt_a * sqrt_b / 4096;
+				target_b[i] += (link.target_relation - relation) * sqrt_a * sqrt_b / 4096;
 			}
 		}
 	}
 
 
 
-	uint32_t *generate_harmonies(uint16_t harmony_count, uint16_t pitch_range, uint32_t target_complexity, uint32_t iteration_limit, uint32_t link_count, Link *links, uint32_t *target_relative_complexities = NULL, uint32_t *weights = NULL, bool custom_initial_weights = false, bool print = true)
+	float *generate_harmonies(uint16_t harmony_count, uint16_t pitch_range, float target_complexity, uint32_t iteration_limit, float link_count, Link *links, float *target_relative_complexities = NULL, float *weights = NULL, bool custom_initial_weights = false, bool print = true)
 	{
 		// Ensure target relative complexities are defined
 		bool target_relative_complexities_defined = true;
 		if(!target_relative_complexities) {
 			target_relative_complexities_defined = false;
-			target_relative_complexities = (uint32_t*) malloc(pitch_range * sizeof(uint32_t));
+			target_relative_complexities = (float*) malloc(pitch_range * sizeof(float));
 			generate_simple_target_relative_complexities(pitch_range, target_relative_complexities);
 		}
 
@@ -294,18 +292,18 @@ namespace harmony
 		bool weights_allocated = true;
 		if(!weights) {
 			weights_allocated = false;
-			weights = (uint32_t*) malloc((uint32_t) pitch_range * harmony_count * sizeof(uint32_t));
+			weights = (float*) malloc((uint32_t) pitch_range * harmony_count * sizeof(float));
 		}
 		if((!weights_allocated) || (!custom_initial_weights))
 			for(uint16_t i = 0; i < harmony_count; i++)
 				initialize_simple_weights(pitch_range, target_relative_complexities, weights + ((uint32_t) i * pitch_range));
 
-		uint32_t *weights2 = (uint32_t*) malloc((uint32_t) pitch_range * harmony_count * sizeof(uint32_t));
+		float *weights2 = (float*) malloc((uint32_t) pitch_range * harmony_count * sizeof(float));
 
 
 		uint32_t iteration_i; // Keep the variable so that we know the number of iterations that actually occured
 		for(iteration_i = 0; iteration_i < iteration_limit; iteration_i++) {
-			memcpy(weights2, weights, (uint32_t) pitch_range * harmony_count * sizeof(uint32_t));
+			memcpy(weights2, weights, (uint32_t) pitch_range * harmony_count * sizeof(float));
 
 			for(uint16_t i = 0; i < harmony_count; i++)
 				improve_harmony(pitch_range, target_complexity, target_relative_complexities, weights + ((uint32_t) i * pitch_range), weights2 + ((uint32_t) i * pitch_range));
@@ -315,10 +313,10 @@ namespace harmony
 
 			if(print && (iteration_i % 512 == 0)) {
 				for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
-					uint32_t *curr_weights = weights + ((uint32_t) harmony_i * pitch_range);
+					float *curr_weights = weights + ((uint32_t) harmony_i * pitch_range);
 					for(uint16_t i = 0; i < pitch_range; i++) {
 						std::cout << i << '\t';
-						for(int index = 0; index < (curr_weights[i] >> 22); index++) {
+						for(int index = 0; index < (curr_weights[i] * 1024); index++) {
 							if(!(index & 0x3f))
 								std::cout << '|';
 							else if(!(index & 0xf))
@@ -335,26 +333,28 @@ namespace harmony
 
 			// Scale to sum up to 2^32
 			for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
-				uint32_t *curr_weights2 = weights2 + ((uint32_t) harmony_i * pitch_range);
-				uint64_t sum = 0;
+				float *curr_weights2 = weights2 + ((uint32_t) harmony_i * pitch_range);
+				float sum = 0;
 				for(uint16_t i = 0; i < pitch_range; i++)
 					sum += curr_weights2[i];
-				uint64_t mul = ((((uint64_t) 1 << 63) / sum) << 1) + ((((uint64_t) 1 << 63) % sum >= (sum / 2)) ? 1 : 0); // Emulate the division of 2^64 by `sum` on 64-bit machines
+				float mul = 1 / sum; // Emulate the division of 2^64 by `sum` on 64-bit machines
 				for(uint16_t i = 0; i < pitch_range; i++)
-					curr_weights2[i] = (curr_weights2[i] * mul) >> 32;
+					curr_weights2[i] = curr_weights2[i] * mul;
+				//std::cout << "Sum was: " << sum << '\n';
+				//usleep(100'000);
 			}
 
 			// Swap
-			uint32_t *tmp = weights;
+			float *tmp = weights;
 			weights = weights2;
 			weights2 = tmp;
 		}
 
 		if(iteration_i & 1) { // Swap one last time
-			uint32_t *tmp = weights;
+			float *tmp = weights;
 			weights = weights2;
 			weights2 = tmp;
-			memcpy(weights, weights2, (uint32_t) pitch_range * harmony_count * sizeof(uint32_t));
+			memcpy(weights, weights2, (uint32_t) pitch_range * harmony_count * sizeof(float));
 		}
 
 
@@ -494,7 +494,7 @@ namespace structure
 
 	using harmony::Link;
 
-	Link *setup_harmony(uint16_t structure_size, uint8_t tree_depth, Group *structure, uint8_t cutoff, uint32_t min_relation, uint32_t max_relation, uint16_t *harmony_count, uint32_t *link_count)
+	Link *setup_harmony(uint16_t structure_size, uint8_t tree_depth, Group *structure, uint8_t cutoff, float min_relation, float max_relation, uint16_t *harmony_count, uint32_t *link_count)
 	{
 		std::vector<Link> prev_links; // Propagate the links through levels
 		std::vector<Link> next_links;
@@ -514,7 +514,7 @@ namespace structure
 			}
 
 			// Next, add new links for our level
-			uint32_t curr_level_relation = ((((uint64_t) max_relation - min_relation) * u32_rand()) >> 32) + min_relation;
+			float curr_level_relation = (((max_relation - min_relation) * u32_rand()) / 0x1'0000'0000) + min_relation;
 			for(uint16_t group_i = 0; group_i < structure_size; group_i++) {
 				Group group = structure[group_i];
 				if(group.level == level) {
@@ -537,7 +537,7 @@ namespace structure
 		// From now on, the "a" and "b" of the links will actually refer to harmonies, not groups. The above array will be used to map that.
 		uint16_t harmony_i = 0;
 		// Start with level-0 links while filling in the group_harmonies lookup table
-		uint32_t curr_level_relation = ((((uint64_t) max_relation - min_relation) * u32_rand()) >> 32) + min_relation;
+		float curr_level_relation = (((max_relation - min_relation) * u32_rand()) / 0x1'0000'0000) + min_relation;
 		// Now do the relations within the same cutoff-level group
 		for(uint16_t group_i = 0; group_i < structure_size; group_i++)
 			if(structure[group_i].level == cutoff) {
@@ -633,7 +633,7 @@ void unload_primes()
 struct WeightedTone
 {
 	int16_t pitch;
-	uint32_t weight;
+	float weight;
 };
 
 
@@ -741,21 +741,21 @@ int main(int argc, char **argv)
 
 	uint16_t harmony_count;
 	uint32_t link_count;
-	harmony::Link *links = structure::setup_harmony(structure_size, structure_tree_depth, structure, structure_cutoff, 2'500'000'000, UINT32_MAX, &harmony_count, &link_count);
+	harmony::Link *links = structure::setup_harmony(structure_size, structure_tree_depth, structure, structure_cutoff, 0.75, 1, &harmony_count, &link_count);
 	for(int i = 0; i < link_count; i++)
 		std::cout << "- " << links[i].a << '\t' << links[i].b << "\t: " << links[i].target_relation << '\n';
 
 
 
 	// Harmony diffuse test
-	uint32_t *weights = harmony::generate_harmonies(harmony_count, pitch_range, 400'000'000, 20'000, link_count, links, NULL, NULL, false, false);
+	float *weights = harmony::generate_harmonies(harmony_count, pitch_range, 0.063, 100'000, link_count, links, NULL, NULL, false, false);
 
 
-	/*for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
-		uint32_t *curr_weights = weights + ((uint32_t) harmony_i * pitch_range);
+	for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
+		float *curr_weights = weights + ((uint32_t) harmony_i * pitch_range);
 		for(uint16_t i = 0; i < pitch_range; i++) {
 			std::cout << i << '\t';
-			for(int index = 0; index < (curr_weights[i] >> 22); index++) {
+			for(int index = 0; index < (curr_weights[i] * 1024); index++) {
 				if(!(index & 0x3f))
 					std::cout << '|';
 				else if(!(index & 0xf))
@@ -767,12 +767,12 @@ int main(int argc, char **argv)
 			std::cout << '\n';
 		}
 		std::cout << "--------\n";
-	}*/
+	}
 
 
 	std::cout << "----Relations----\n";
 	for(uint16_t i = 0; i < link_count; i++)
-		std::cout << links[i].a << '\t' << links[i].b << '\t' << harmony::evaluate_relation(pitch_range, weights + ((uint32_t) pitch_range * links[i].a), weights + ((uint32_t) pitch_range * links[i].b)) << '\n';
+		std::cout << links[i].a << '\t' << links[i].b << '\t' << harmony::evaluate_relation(pitch_range, weights + ((uint32_t) pitch_range * links[i].a), weights + ((uint32_t) pitch_range * links[i].b)) << '\t' << links[i].target_relation << '\n';
 
 	std::cout << "----Complexities----\n";
 	for(uint16_t i = 0; i < harmony_count; i++)
@@ -783,13 +783,13 @@ int main(int argc, char **argv)
 	uint16_t *accepted_tones = (uint16_t*) malloc(harmony_count * sizeof(uint16_t));
 	uint32_t total_accepted_tones = 0;
 	for(uint16_t harmony_i = 0; harmony_i < harmony_count; harmony_i++) {
-		uint32_t *curr_weights = weights + ((uint32_t) harmony_i * pitch_range);
+		float *curr_weights = weights + ((uint32_t) harmony_i * pitch_range);
 		WeightedTone *curr_w_tones = weighted_tones + ((uint32_t) harmony_i * pitch_range);
 		for(uint16_t i = 0; i < pitch_range; i++)
 			curr_w_tones[i] = {(int16_t) (i + pitch_min), curr_weights[i]};
 		std::sort(curr_w_tones, curr_w_tones + pitch_range, [=](WeightedTone a, WeightedTone b){return a.weight > b.weight;});
-		const uint32_t target_weight = 0x80'00'00'00;
-		uint32_t cum_weight = 0;
+		const float target_weight = 0.5;
+		float cum_weight = 0;
 		for(accepted_tones[harmony_i] = 0; (cum_weight < target_weight) && (accepted_tones[harmony_i] < pitch_range); accepted_tones[harmony_i]++)
 			cum_weight += curr_w_tones[accepted_tones[harmony_i]].weight;
 		total_accepted_tones += accepted_tones[harmony_i];

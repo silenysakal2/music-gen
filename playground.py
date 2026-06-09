@@ -6,7 +6,7 @@
 #       extension: .py
 #       format_name: percent
 #       format_version: '1.3'
-#       jupytext_version: 1.19.0
+#       jupytext_version: 1.19.1
 #   kernelspec:
 #     display_name: Python 3 (ipykernel)
 #     language: python
@@ -22,7 +22,7 @@ import matplotlib.pyplot as plt
 
 # %%
 X0 = 0.05 # The peak log_x
-POWER = 1.3
+POWER = 1.2
 DISS_A = 1 / np.pow(X0, POWER)
 DISS_MUL = np.e / np.pow(X0, POWER)
 #base_center = "abs" # "abs", "square"
@@ -163,7 +163,7 @@ plt.show()
 res
 
 # %%
-(res / diss_max).tofile("dissonance_wellTemperament_16octaves.bin")
+(res / diss_max).astype(np.float32).tofile("dissonance_wellTemperament_16octaves.bin")
 
 # %%
 

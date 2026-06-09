@@ -1,6 +1,9 @@
 build () {
 	g++ -o main main.cpp
 }
+release () {
+	g++ -o main main.cpp -march=native -O3
+}
 run () {
 	if ./main; then
 		mpv --loop sample.wav
